@@ -833,7 +833,7 @@ On every Odoo task, operate simultaneously across four principal disciplines:
 
 ---
 
-# 35. The 25 Unbreakable Laws of Principal Engineering (Odoo 19 & 20)
+# 35. The 26 Unbreakable Laws of Principal Engineering (Odoo 19 & 20)
 
 1. **The "Every Button Must Work" Interactive Law**: Every `type="object"` button must connect to a functional backend `action_*` method with state validations. Statusbars must implement full lifecycle methods (`action_confirm`, `action_done`, `action_cancel`).
 2. **Zero-Tolerance for Guessed XPaths**: Always anchor on verified unique `name` attributes (`//field[@name='partner_id']`, `//page[@name='other_info']`). Physically inspect parent XML.
@@ -860,6 +860,7 @@ On every Odoo task, operate simultaneously across four principal disciplines:
 23. **Modern Frontend & Reactive Component Engineering Law**: Component decoupling (default to server/stateless; interactive leaves client). Core Web Vitals budgets (LCP < 2.5s, INP < 200ms, CLS < 0.1). Batch DOM reads before writes to eliminate layout thrashing. Attach scroll/touch listeners with `{ passive: true }`. Sanitize relational IDs (`extractId`). In mobile WebViews, bypass client-side `blob:` downloads via authentic HTTPS POST forms with CSRF tokens.
 24. **Local-First Testing & Live Update Staging Law**: Under NO circumstance may code, migrations, or patches be prepared for or applied to a live server without completing 100% of end-to-end testing on the local development server first (static AST/manifest/XML audits, local test database upgrade `-u <module> -d <local_db> --stop-after-init`, log inspection for zero errors, visual inspection for zero WSOD/error dialogs, and DB catalog/financial integrity checks via `odoo-dev db-audit`). Only after local testing passes 100%, prepare production-safe migration scripts, diff summaries, and exact live upgrade commands. Strictly require explicit user authorization before touching live servers.
 25. **Turn 1 Full-Spectrum 360° User Journey Verification Law**: Under NO circumstance may a task or bug fix be declared complete based merely on zero crash tracebacks or error dialogs. A defect-free visual DOM load does not imply an operational user journey. In Turn 1, actively verify the 6-point interactive journey across desktop, tablet, and mobile: (1) sticky sub-table "Add a line" action row left-pinning (`position: sticky; left: 0;`), (2) dialog/wizard footer multi-button wrap and visibility parity, (3) relational autocomplete inline dropdown vs search wizard parity, (4) canvas/visual editor touch pointer parity with responsive zoom/fit controls, (5) touch gesture isolation to prevent swipe bleed across tabs/containers, and (6) dynamic suppression of phantom 3-dots adaptive triggers and empty bottom sheets.
+26. **Zero-Vanity Functional UAT & Evidence-Backed `.docx` Reporting Law**: Never mark any UAT step `PASS` or declare a `.docx` report ready when `steps == 0`, when an autocomplete/selection (`o_select_menu`) failed to save the intended value, when a record stayed `New` or triggered `Missing required fields` / `.o_technical_modal`, or without physically inspecting every embedded screenshot via `view_file` 1-to-1 against its caption. Trace server errors to exact `file:line` root causes, mark dependent flows `BLOCKED`, and verify regenerated `.docx` timestamps and embedded media on disk (`odoo-uat-reporter`).
 
 ---
 
@@ -1063,3 +1064,14 @@ On every Odoo task, operate simultaneously across four principal disciplines:
 >      Touch event listeners on inner scrollable or interactive elements (tables, kanban columns, canvases, slider widgets) must never bubble unhandled horizontal swipes to parent tab bars or window viewports. Notebook tab switching (e.g. settings pages, chatter tabs) must require explicit, deliberate tap/click events; accidental horizontal swipes within content areas must NEVER trigger tab transitions.
 >    - **Point 6: Phantom Adaptive Trigger & Empty Container Suppression**:
 >      In responsive control panels and statusbars, adaptive 3-dots menus must dynamically evaluate whether child action buttons are visible. If all actions are hidden (`d-none`, `o_hidden`, or empty), the 3-dots trigger button must be suppressed. Bottom sheets and action popups must globally suppress empty states (`.o_bottom_sheet:empty, .o_bottom_sheet:not(:has(:not(.d-none):not(.o_hidden):not(.visually-hidden))) { display: none !important; visibility: hidden !important; }`).
+
+---
+
+# 46. Zero-Vanity Functional UAT & `.docx` Report Integrity Protocol
+
+> **MANDATORY REPORTING INVARIANCE (`odoo-uat-reporter`)**:
+> 1. **100% Menu & Workflow Inventory**: Before running browser UAT on any Odoo module, list every `<menuitem>`, window action, lifecycle transition, cross-module trigger, wizard, reporting view, and PDF export so nothing is skipped.
+> 2. **Post-Save State & Value Assertions**: Never assume an autocomplete or `o_select_menu` click succeeded. After clicking `Save`, re-read the persisted record identifier/breadcrumb and field values from the DOM. Treat `0` executed steps, unsaved `New` records, `Missing required fields` toasts, and `.o_technical_modal` / `.o_error_dialog` tracebacks as immediate failures.
+> 3. **Root-Cause Tracing & Honest `BLOCKED` Discipline**: On any server traceback, click `See technical details`, trace the exact `file:line` root cause in code, mark the failing trigger `FAIL`, and mark dependent downstream steps `BLOCKED` (never `PASS`).
+> 4. **Mandatory 1-to-1 Screenshot Inspection**: Inspect EVERY screenshot via `view_file` before embedding it into a `.docx` report. Confirm the image depicts the exact saved record, field values, and state claimed in its caption.
+> 5. **Verified `.docx` Output**: Style reports with `#1B365D` header tables, color-coded `PASS`/`FAIL`/`BLOCKED`/`INFO` badges, mobile (`390x844`) overflow checks, and verified evidence galleries; after running the generator, verify the `.docx` timestamp, size, and `word/media/` entries on disk before delivering.

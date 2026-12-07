@@ -54,7 +54,7 @@ Directly imported from senior engineering (`https://github.com/primacyinfotechpv
   * `odoo-migration`, `odoo-data-migration`
   * `odoo-enterprise-parity`, `odoo-spec-analyzer`
   * `odoo-guidelines`, `odoo-web-guidelines`, `odoo-security`
-  * `odoo-test-generator`, `odoo-visual-inspector`
+  * `odoo-test-generator`, `odoo-visual-inspector`, `odoo-uat-reporter`
 * **Quality, Health & Safety Audits**:
   * `odoo-file-auditor` (AST security, unsafe sudo, compute loops, N+1 queries)
   * `odoo-folder-auditor` (Ghost files, cascade imports, circular dependencies)
