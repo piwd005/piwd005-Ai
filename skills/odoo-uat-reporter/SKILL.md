@@ -96,3 +96,11 @@ Never report a `.docx` file as finalized without verifying on disk after the las
 1. Check `ls -lh <report.docx>` to confirm the file timestamp is current and size reflects embedded images.
 2. Inspect the zip manifest (`python3 -m zipfile -l <report.docx>`) or `python-docx` paragraph/table/media count to confirm all expected tables and `word/media/image*.png` files are freshly embedded.
 3. State exact verified counts (menus passed/info, workflows passed/failed/blocked, screenshots embedded, console/page errors) in the final summary.
+
+---
+
+## 6. Reusable Token-Saving Helper Modules (`scripts/`)
+
+To avoid rewriting boilerplate and minimize retries across all model tiers:
+- Import `OdooUATSession` from `scripts/odoo_playwright_helper.py` (pre-built login, `open_app`, `click_menu`, `select_m2o`, `select_option` for `o_select_menu`, `check_ui_errors` for `.o_technical_modal` + `See technical details` + `Missing required fields` toasts, `save_form`, and `check_mobile_overflow`).
+- Import `UATDocxReport` from `scripts/odoo_docx_builder.py` (pre-styled `#1B365D` Navy tables, alternating rows, `PASS`/`FAIL`/`BLOCKED`/`INFO` color badges, `add_evidence`, and `save_and_verify` which prints exact bytes and embedded `word/media/` count).
