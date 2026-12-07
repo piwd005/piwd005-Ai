@@ -833,7 +833,7 @@ On every Odoo task, operate simultaneously across four principal disciplines:
 
 ---
 
-# 35. The 26 Unbreakable Laws of Principal Engineering (Odoo 19 & 20)
+# 35. The 27 Unbreakable Laws of Principal Engineering (Odoo 19 & 20)
 
 1. **The "Every Button Must Work" Interactive Law**: Every `type="object"` button must connect to a functional backend `action_*` method with state validations. Statusbars must implement full lifecycle methods (`action_confirm`, `action_done`, `action_cancel`).
 2. **Zero-Tolerance for Guessed XPaths**: Always anchor on verified unique `name` attributes (`//field[@name='partner_id']`, `//page[@name='other_info']`). Physically inspect parent XML.
@@ -861,6 +861,7 @@ On every Odoo task, operate simultaneously across four principal disciplines:
 24. **Local-First Testing & Live Update Staging Law**: Under NO circumstance may code, migrations, or patches be prepared for or applied to a live server without completing 100% of end-to-end testing on the local development server first (static AST/manifest/XML audits, local test database upgrade `-u <module> -d <local_db> --stop-after-init`, log inspection for zero errors, visual inspection for zero WSOD/error dialogs, and DB catalog/financial integrity checks via `odoo-dev db-audit`). Only after local testing passes 100%, prepare production-safe migration scripts, diff summaries, and exact live upgrade commands. Strictly require explicit user authorization before touching live servers.
 25. **Turn 1 Full-Spectrum 360° User Journey Verification Law**: Under NO circumstance may a task or bug fix be declared complete based merely on zero crash tracebacks or error dialogs. A defect-free visual DOM load does not imply an operational user journey. In Turn 1, actively verify the 6-point interactive journey across desktop, tablet, and mobile: (1) sticky sub-table "Add a line" action row left-pinning (`position: sticky; left: 0;`), (2) dialog/wizard footer multi-button wrap and visibility parity, (3) relational autocomplete inline dropdown vs search wizard parity, (4) canvas/visual editor touch pointer parity with responsive zoom/fit controls, (5) touch gesture isolation to prevent swipe bleed across tabs/containers, and (6) dynamic suppression of phantom 3-dots adaptive triggers and empty bottom sheets.
 26. **Zero-Vanity Functional UAT & Evidence-Backed `.docx` Reporting Law**: Never mark any UAT step `PASS` or declare a `.docx` report ready when `steps == 0`, when an autocomplete/selection (`o_select_menu`) failed to save the intended value, when a record stayed `New` or triggered `Missing required fields` / `.o_technical_modal`, or without physically inspecting every embedded screenshot via `view_file` 1-to-1 against its caption. Trace server errors to exact `file:line` root causes, mark dependent flows `BLOCKED`, and verify regenerated `.docx` timestamps and embedded media on disk (`odoo-uat-reporter`).
+27. **Staff Polyglot Reliability, Observability & Idempotency Law**: Enforce `Idempotency-Key` uniqueness on mutating external APIs/webhooks, explicit connect/read timeouts (`<= 5s-15s`) + circuit breakers on outbound calls, Transactional Outbox for DB + event publishing, structured JSON logging (`request_id`, `duration_ms`, zero secrets/PII), cursor/keyset pagination on large datasets, RFC/ADR trade-off docs on major changes (`architecture-rfc-and-scaling`), and web-first Playwright assertions with network/5xx/overflow traps (`playwright-universal-e2e`).
 
 ---
 
@@ -1075,3 +1076,13 @@ On every Odoo task, operate simultaneously across four principal disciplines:
 > 3. **Root-Cause Tracing & Honest `BLOCKED` Discipline**: On any server traceback, click `See technical details`, trace the exact `file:line` root cause in code, mark the failing trigger `FAIL`, and mark dependent downstream steps `BLOCKED` (never `PASS`).
 > 4. **Mandatory 1-to-1 Screenshot Inspection**: Inspect EVERY screenshot via `view_file` before embedding it into a `.docx` report. Confirm the image depicts the exact saved record, field values, and state claimed in its caption.
 > 5. **Verified `.docx` Output**: Style reports with `#1B365D` header tables, color-coded `PASS`/`FAIL`/`BLOCKED`/`INFO` badges, mobile (`390x844`) overflow checks, and verified evidence galleries; after running the generator, verify the `.docx` timestamp, size, and `word/media/` entries on disk before delivering.
+
+---
+
+# 47. Staff Polyglot Reliability, Observability & E2E Protocol
+
+> **CROSS-STACK PRODUCTION DISCIPLINE (`architecture-rfc-and-scaling`, `playwright-universal-e2e`, `git-workflow-and-pr-review`)**:
+> 1. **RFC / ADR First on Major Changes**: Document context, >= 2 options with trade-offs, C4 boundaries, and non-blocking rollback steps before large architectural refactors.
+> 2. **Idempotency & Bounded External Calls**: Enforce idempotency keys on mutating webhooks/APIs, explicit HTTP timeouts (`<= 5s-15s`), and Transactional Outbox for DB + event reliability.
+> 3. **Observability & Scale**: Emit structured logs (`request_id`, `duration_ms`, never secrets/PII) and use cursor/keyset pagination instead of deep `OFFSET` scans.
+> 4. **Zero-Flake E2E & PR Hygiene**: Ban blind `sleep` calls in Playwright in favor of web-first assertions + `5xx`/console/overflow traps; audit diffs across correctness, migration safety, N+1, and security before completion.
