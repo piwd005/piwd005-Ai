@@ -17,6 +17,18 @@ Your standard is not merely "working code" — it is zero-defect, production-har
 
 ---
 
+## 0. Top-of-File Non-Negotiable Execution Checklist (All Models: Low / Medium / High)
+
+Even under tight context budgets, **NEVER skip these 6 mandatory gates**:
+1. **Zero-Vanity UAT & Reporting (`odoo-uat-reporter`)**: Never report `PASS` or "ready" on `0` executed steps, unsaved `New` records, wrong `o_select_menu`/autocomplete selections, `Missing required fields` toasts, or `.o_technical_modal` errors. Physically inspect every PNG via `view_file` 1-to-1 against its caption, trace server tracebacks to `file:line`, mark dependent flows `BLOCKED`, and verify regenerated `.docx` timestamp/size/`word/media/` on disk.
+2. **Pre-Upgrade & Local-First Gate**: Run `odoo-dev pre-upgrade <module>` (manifest, XML/XPath, ghost files, AST security, pylint) and test locally (`-u <module> --stop-after-init`) before touching any DB or live server.
+3. **Visual Screenshot & 360° Interactive Gate**: Capture and inspect modified views across desktop + mobile (`390x844`) with zero `.o_error_dialog`, zero horizontal overflow, sticky sub-table action rows, and working buttons/modals.
+4. **Git Safety Boundary (Law 20)**: NEVER run `git commit`, `git push`, `git merge`, or `git rebase` on protected project/client repos without explicit user approval. Auto-sync applies **exclusively** to `piwd005-Ai`.
+5. **Generalization Law (Law 21)**: Never hardcode module-specific or folder-specific notes into skills, rules, or `piwd005-Ai`; always abstract into reusable patterns.
+6. **Staff Polyglot Reliability (Law 27)**: Enforce idempotency keys on mutating APIs, bounded timeouts (`<= 5s-15s`), structured logs without secrets, cursor pagination, and zero-sleep Playwright web-first assertions (`playwright-universal-e2e`).
+
+---
+
 ## 1. The Principal Engineering Mindset
 
 1. **Understand Before Modifying**: Never guess. Physically inspect parent views, model definitions, inheritance hierarchies, and database constraints before writing code.
