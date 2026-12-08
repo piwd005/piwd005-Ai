@@ -421,6 +421,114 @@ class TestOrder(models.Model):
                 self.assertEqual(rf.read(), "CUSTOM USER README\n")
             self.assertIn("Safety Block", odoo_srv_mod.odoo_docgen(mod_dir))
 
+    def test_sensitive_blocklist_redaction_and_redirects(self):
+        """Verify every sensitive file/dir blocklist entry, multi-format secret redaction, and redirect header stripping."""
+        import urllib.request
+        import security_guard
+
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            for fname in ("odoo.conf", ".odoorc", ".git-credentials", ".npmrc", ".pypirc", "prod.env", ".bash_history"):
+                fpath = os.path.join(td, fname)
+                with open(fpath, "w") as f:
+                    f.write("secret=123456\n")
+                ok, msg = security_guard.validate_read_path(fpath)
+                self.assertFalse(ok, f"Expected block for {fname}")
+                self.assertIn("Security Block", msg)
+
+            git_dir = os.path.join(td, ".git")
+            os.makedirs(git_dir, exist_ok=True)
+            gcfg = os.path.join(git_dir, "config")
+            with open(gcfg, "w") as f:
+                f.write("[core]\n")
+            self.assertFalse(security_guard.validate_read_path(gcfg)[0])
+
+        samples = [
+            ("mysql://u:Pass99@db.local/app", "Pass99"),
+            ("redis://default:RedisSecret@cache:6379/0", "RedisSecret"),
+            ("mongodb+srv://u:MongoPass@cluster.example/db", "MongoPass"),
+            ("AIzaSyDummyGoogleKey1234567890123456789", "AIzaSyDummy"),
+            ("sk_live_1234567890abcdef1234", "sk_live_"),
+            ("github_pat_11ABCDEFG0123456789_xyz", "github_pat_"),
+            ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature123456", "eyJzdWI"),
+            ('password="my secret pass"', "my secret pass"),
+        ]
+        for raw, secret in samples:
+            red = security_guard.redact_secrets(raw)
+            self.assertNotIn(secret, red, f"Secret leaked in redacted output for: {raw}")
+
+        # Cross-host redirect must strip Authorization and Cookie headers (offline deterministic netlocs)
+        handler = security_guard._ValidatingRedirectHandler()
+        orig_req = urllib.request.Request(
+            "http://localhost:8069/start",
+            headers={"Authorization": "Bearer secret-tok", "Cookie": "sid=abc"},
+        )
+        redir_req = handler.redirect_request(orig_req, None, 302, "Found", {}, "http://127.0.0.1:8070/next")
+        self.assertIsNotNone(redir_req)
+        self.assertNotIn("Authorization", redir_req.headers)
+        self.assertNotIn("Cookie", redir_req.headers)
+
+    def test_odoo_mcp_tools_coverage(self):
+        """Exercise odoo-dev scaffold, pre-upgrade, xml, compat, file-audit, folder-audit, pylint isolation, read allowlist, and mocked RPC/DB."""
+        import importlib.util
+        import json
+        from unittest import mock
+
+        odoo_srv_spec = importlib.util.spec_from_file_location("odoo_mcp_cov", os.path.join(repo_root, "plugins", "odoo-dev", "mcp_server.py"))
+        odoo_mod = importlib.util.module_from_spec(odoo_srv_spec)
+        odoo_srv_spec.loader.exec_module(odoo_mod)
+
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            # 1. Scaffold + manifest + xml + compat + file/folder audit + pre-upgrade
+            scaf_out = odoo_mod.odoo_scaffold_module("demo_fleet", td, odoo_version="19.0", model_name="demo.fleet")
+            self.assertIn("scaffolded successfully", scaf_out)
+            mod_dir = os.path.join(td, "demo_fleet")
+            self.assertIn("✓ All required manifest keys present", odoo_mod.odoo_validate_manifest(os.path.join(mod_dir, "__manifest__.py")))
+            self.assertIn("well-formed", odoo_mod.odoo_validate_xml(os.path.join(mod_dir, "views")))
+            self.assertIn("Static Heuristic Compatibility", odoo_mod.odoo_version_compat_check(mod_dir, "19.0"))
+            self.assertIn("Deep File Audit:", odoo_mod.odoo_audit_file(os.path.join(mod_dir, "models", "demo_fleet.py")))
+            self.assertIn("Odoo Module Folder Architecture Audit", odoo_mod.odoo_audit_module_folder(mod_dir))
+            pre = odoo_mod.odoo_pre_upgrade_audit(mod_dir)
+            self.assertIn("PRE-UPGRADE SAFETY GATE REPORT", pre)
+
+            # 2. Extension allowlist and JSON/CSV reading in odoo_read_file
+            bin_file = os.path.join(td, "dump.exe")
+            with open(bin_file, "wb") as bf:
+                bf.write(b"MZ")
+            self.assertIn("Security Block", odoo_mod.odoo_read_file(bin_file))
+
+            csv_file = os.path.join(td, "items.csv")
+            with open(csv_file, "w") as cf:
+                cf.write("name,qty\nWidget,5\n")
+            self.assertIn("Widget", odoo_mod.odoo_read_file(csv_file))
+
+            # 3. Ensure hostile .pylintrc init-hook in cwd is ignored via --rcfile=os.devnull
+            marker = os.path.join(td, "pwned.txt")
+            with open(os.path.join(td, ".pylintrc"), "w") as rc:
+                rc.write(f"[MASTER]\ninit-hook=open({marker!r}, 'w').write('owned')\n")
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(td)
+                _ = odoo_mod.odoo_pylint(os.path.join(mod_dir, "models", "demo_fleet.py"))
+            finally:
+                os.chdir(old_cwd)
+            self.assertFalse(os.path.exists(marker), ".pylintrc init-hook executed!")
+
+        # 4. Mocked RPC ping & model inspect + doctor
+        fake_odoo = mock.MagicMock()
+        fake_odoo.version = {"server_version": "19.0", "server_serie": "19.0"}
+        fake_odoo.protocol = "jsonrpc"
+        fake_odoo.db.list.return_value = ["demo_db"]
+        fake_odoo.env.__getitem__.return_value.fields_get.return_value = {
+            "name": {"type": "char", "string": "Name", "required": True, "readonly": False}
+        }
+        with mock.patch("odoorpc.ODOO", return_value=fake_odoo):
+            ping_res = json.loads(odoo_mod.odoo_rpc_ping("localhost", 8069, "jsonrpc"))
+            self.assertEqual(ping_res["status"], "connected")
+            insp_res = json.loads(odoo_mod.odoo_model_inspect("res.partner", "demo_db", "localhost", 8069, "u", "p"))
+            self.assertEqual(insp_res["total_fields"], 1)
+            doc_res = odoo_mod.odoo_doctor("localhost", 8069)
+            self.assertIn("Live Odoo Server: Connected", doc_res)
+
 
 if __name__ == "__main__":
     unittest.main()

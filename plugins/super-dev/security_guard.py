@@ -17,28 +17,34 @@ MAX_HTTP_BYTES = 512 * 1024        # 512 KB cap for HTTP response previews/specs
 MAX_URL_LEN = 2048
 MAX_REDIRECTS = 5
 
-SENSITIVE_DIR_PARTS = (".ssh", ".aws", ".gnupg", ".kube", ".docker")
+SENSITIVE_DIR_PARTS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".git")
 SENSITIVE_FILENAMES = {
-    ".env", ".netrc", ".pgpass", "id_rsa", "id_ed25519", "id_ecdsa",
+    ".env", ".netrc", ".pgpass", ".git-credentials", ".npmrc", ".pypirc",
+    ".odoorc", ".openerp_serverrc", "odoo.conf", ".psqlrc",
+    "id_rsa", "id_ed25519", "id_ecdsa",
     "shadow", "gshadow", "sudoers", "credentials.json",
 }
-SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks"}
+SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".conf"}
 
 SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
     (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"\b(AIza[0-9A-Za-z_-]{35})\b"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"\b((?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,})\b"), "[REDACTED_STRIPE_KEY]"),
+    (re.compile(r"\b(github_pat_[0-9A-Za-z_]{20,})\b"), "[REDACTED_GITHUB_PAT]"),
     (re.compile(r"\b(sk-[A-Za-z0-9_-]{16,})\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\b(ghp_[A-Za-z0-9]{20,})\b"), "[REDACTED_GITHUB_TOKEN]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
     (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{12,}"), r"\1[REDACTED_TOKEN]"),
-    (re.compile(r"(?i)((?:password|passwd|pwd|secret|api_key|apikey|access_token|refresh_token|authorization|cookie)\s*[:=]\s*['\"]?)([^'\"\s,;}{]+)"), r"\1[REDACTED]"),
-    (re.compile(r"(postgres(?:ql)?://[^:\s]+:)([^@\s]+)(@)"), r"\1[REDACTED]\3"),
+    (re.compile(r"(?i)((?:password|passwd|pwd|secret|api_key|apikey|access_token|refresh_token|authorization|cookie)\s*[:=]\s*)(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^'\"\s,;}{]+)"), r"\1[REDACTED]"),
+    (re.compile(r"((?:postgres(?:ql)?|mysql|mariadb|redis|rediss|mongodb(?:\+srv)?|amqps?)://[^:\s/]+:)([^@\s]+)(@)"), r"\1[REDACTED]\3"),
 ]
 
 _PRIVATE_TMP_DIR: Optional[Path] = None
 
 
 def redact_secrets(text: str) -> str:
-    """Redact credentials, private keys, tokens, and DSN passwords from output text."""
+    """Redact credentials, private keys, tokens, JWTs, and DB URL passwords on a best-effort basis."""
     if not text:
         return text
     out = str(text)
@@ -125,12 +131,16 @@ def _is_under_any(target: Path, roots: list[Path]) -> bool:
 def _check_sensitive_path(resolved: Path) -> Optional[str]:
     parts = set(resolved.parts)
     if parts & set(SENSITIVE_DIR_PARTS) or "/.gemini/config" in str(resolved):
-        return "Security Block: Access to sensitive credential/config directory is denied."
+        return "Security Block: Access to sensitive credential/config/git directory is denied."
     fname = resolved.name.lower()
-    if fname in SENSITIVE_FILENAMES or (fname.startswith(".env.") and fname not in (".env.example", ".env.sample")):
+    if (
+        fname in SENSITIVE_FILENAMES
+        or fname.endswith("_history")
+        or ((fname.startswith(".env.") or fname.endswith(".env")) and fname not in (".env.example", ".env.sample"))
+    ):
         return f"Security Block: Reading sensitive file '{resolved.name}' is denied."
     if resolved.suffix.lower() in SENSITIVE_EXTS:
-        return f"Security Block: Reading private key/certificate file '{resolved.name}' is denied."
+        return f"Security Block: Reading private key/certificate/config file '{resolved.name}' is denied."
     return None
 
 
@@ -409,7 +419,12 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         ok, err_or_url = validate_url(newurl, for_credentials=self.for_credentials)
         if not ok:
             raise urllib.error.URLError(err_or_url)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and urlparse(newurl).netloc != urlparse(req.full_url).netloc:
+            for hdr in ("Authorization", "Proxy-Authorization", "Cookie"):
+                new_req.headers.pop(hdr, None)
+                new_req.unredirected_hdrs.pop(hdr, None)
+        return new_req
 
 
 def safe_http_request(

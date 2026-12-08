@@ -39,6 +39,7 @@ def odoo_pylint(path: str) -> str:
         sys.executable,
         "-m",
         "pylint",
+        f"--rcfile={os.devnull}",
         "--load-plugins=pylint_odoo",
         "--output-format=text",
         "--disable=all",
@@ -359,7 +360,7 @@ def odoo_model_inspect(
     user: Optional[str] = None,
     password: Optional[str] = None,
 ) -> str:
-    """Query live field definitions and metadata for an Odoo model on an approved instance."""
+    """Query live field definitions and metadata for an Odoo model on an approved instance (prefer ODOO_UAT_USER/ODOO_UAT_PASSWORD env vars)."""
     try:
         odoo = _connect_odoo_rpc(
             host=host, port=port, db=db, user=user, password=password, require_auth=True, timeout=10
@@ -387,6 +388,13 @@ def odoo_model_inspect(
         return f"Error inspecting model '{model_name}': {security_guard.redact_secrets(str(exc))}"
 
 
+_ALLOWED_READ_EXTS = {
+    ".pdf", ".xlsx", ".xls", ".docx", ".csv", ".tsv",
+    ".png", ".jpg", ".jpeg", ".webp",
+    ".txt", ".md", ".json", ".xml", ".yaml", ".yml", ".py", ".js",
+}
+
+
 @server.tool()
 def odoo_read_file(file_path: str, max_rows: int = 20, max_pages: int = 15) -> str:
     """Read, parse, and summarize approved workspace business files (PDF, Excel, Word, CSV, images, text)."""
@@ -396,6 +404,8 @@ def odoo_read_file(file_path: str, max_rows: int = 20, max_pages: int = 15) -> s
     file_path = resolved_or_err
 
     ext = os.path.splitext(file_path)[1].lower()
+    if ext not in _ALLOWED_READ_EXTS:
+        return f"Security Block: File extension '{ext or '(none)'}' is not in the supported read allowlist."
     fname = os.path.basename(file_path)
 
     # 1. PDF Documents
@@ -929,7 +939,7 @@ def odoo_capture_page(
         return "Error: Playwright is not installed. Install with: pip install playwright && playwright install chromium"
 
     import time
-    from urllib.parse import urljoin, urlparse
+    from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlsplit, urlunsplit
 
     ok_url, url_msg = security_guard.validate_url(url, for_credentials=True)
     if not ok_url:
@@ -948,13 +958,20 @@ def odoo_capture_page(
         output_path = out_msg
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
-    target_url = url
-    if database and "db=" not in target_url:
-        delim = "&" if "?" in target_url else "?"
-        target_url = f"{target_url}{delim}db={database}"
+    def _merge_db_query(raw_url: str, db_name: Optional[str]) -> str:
+        if not db_name:
+            return raw_url
+        parts = urlsplit(raw_url)
+        qparams = dict(parse_qsl(parts.query, keep_blank_values=True))
+        if "db" not in qparams:
+            qparams["db"] = db_name
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(qparams), parts.fragment))
 
+    base_login_url = _merge_db_query(url, database)
+    target_url = base_login_url
     if action_url:
-        target_url = urljoin(target_url.rstrip("/") + "/", action_url.lstrip("/"))
+        joined = urljoin(url.rstrip("/") + "/", action_url.lstrip("/"))
+        target_url = _merge_db_query(joined, database)
         ok_target, target_msg = security_guard.validate_url(target_url, for_credentials=True)
         if not ok_target:
             return target_msg
@@ -974,7 +991,7 @@ def odoo_capture_page(
             page.on("pageerror", lambda err: page_errors.append(security_guard.redact_secrets(str(err))))
 
             # Step 1: Navigate to base URL or login
-            page.goto(f"{url}?db={database}" if database and "db=" not in url else url, wait_until="networkidle", timeout=30000)
+            page.goto(base_login_url, wait_until="networkidle", timeout=30000)
 
             # Check if login is required
             login_input = page.locator("input[name='login'], input#login, input[name='field_login']")
@@ -1412,20 +1429,31 @@ def odoo_audit_database(
         else:
             report.append("\n✓ Foreign Key Indexing: All relational foreign keys have corresponding indexes.")
 
-        # 2. Orphaned XML IDs
+        # 2. Orphaned / Broken XML IDs (null/zero res_id + dangling res_id against target tables)
         cur.execute("""
             SELECT module, name, model, res_id
             FROM ir_model_data
             WHERE res_id IS NULL OR res_id = 0
             LIMIT 20;
         """)
-        orphaned_ids = cur.fetchall()
+        orphaned_ids = list(cur.fetchall())
+        from psycopg2 import sql as pg_sql
+        for mdl, tbl in (("ir.ui.view", "ir_ui_view"), ("ir.ui.menu", "ir_ui_menu"), ("ir.actions.act_window", "ir_actions_act_window"), ("ir.model.access", "ir_model_access")):
+            cur.execute("SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = %s);", (tbl,))
+            if cur.fetchone()[0]:
+                oq = pg_sql.SQL(
+                    "SELECT d.module, d.name, d.model, d.res_id FROM ir_model_data d "
+                    "LEFT JOIN {tbl} t ON t.id = d.res_id "
+                    "WHERE d.model = %s AND d.res_id > 0 AND t.id IS NULL LIMIT 10;"
+                ).format(tbl=pg_sql.Identifier(tbl))
+                cur.execute(oq, (mdl,))
+                orphaned_ids.extend(cur.fetchall())
         if orphaned_ids:
-            report.append(f"\n⚠ Found {len(orphaned_ids)} broken/orphaned ir.model.data record(s):")
-            for mod, name, model, res_id in orphaned_ids:
+            report.append(f"\n⚠ Diagnostic Heuristic: Found {len(orphaned_ids)} broken/dangling ir.model.data record(s):")
+            for mod, name, model, res_id in orphaned_ids[:20]:
                 report.append(f"  • {mod}.{name} -> Model: {model} (res_id: {res_id})")
         else:
-            report.append("✓ External IDs: Zero orphaned ir.model.data records detected.")
+            report.append("✓ External IDs: Zero broken/dangling core ir.model.data records detected.")
 
         # 3. Financial Balance Audit (if account_move_line exists)
         cur.execute("""
@@ -1465,7 +1493,7 @@ def odoo_audit_database(
         else:
             report.append("✓ Concurrency: Zero transactions blocked by database locks.")
 
-        # 5. Inventory Stock Valuation Layer (SVL) Consistency
+        # 5. Inventory Stock Valuation Layer (SVL) Heuristic Indicator
         cur.execute("""
             SELECT EXISTS (
                 SELECT FROM information_schema.tables
@@ -1481,9 +1509,9 @@ def odoo_audit_database(
             """)
             invalid_svl = cur.fetchone()[0]
             if invalid_svl > 0:
-                report.append(f"\n❌ CRITICAL: Found {invalid_svl} corrupted/negative Stock Valuation Layer record(s)!")
+                report.append(f"\n⚠ Diagnostic Indicator: Found {invalid_svl} Stock Valuation Layer row(s) with negative unit_cost/value (verify returns/revaluations).")
             else:
-                report.append("✓ Inventory Valuation: All stock valuation layers have valid positive unit costs and values.")
+                report.append("✓ Inventory Valuation: Stock valuation layers have non-negative unit costs and values.")
 
         # 6. Multi-Company Data Isolation Leaks
         company_leak_queries = [

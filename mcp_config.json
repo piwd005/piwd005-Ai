@@ -1,15 +1,16 @@
 {
+  "_comment": "TEMPLATE ONLY — install.sh generates the working ~/.gemini/config/mcp_config.json with your venv Python path.",
   "mcpServers": {
     "odoo-dev": {
-      "command": "python3",
+      "command": "<HOME>/.local/share/piwd005-ai/venv/bin/python3",
       "args": [
-        "${HOME}/.gemini/config/plugins/odoo-dev/mcp_server.py"
+        "<HOME>/.gemini/config/plugins/odoo-dev/mcp_server.py"
       ]
     },
     "super-dev": {
-      "command": "python3",
+      "command": "<HOME>/.local/share/piwd005-ai/venv/bin/python3",
       "args": [
-        "${HOME}/.gemini/config/plugins/super-dev/mcp_server.py"
+        "<HOME>/.gemini/config/plugins/super-dev/mcp_server.py"
       ]
     }
   }

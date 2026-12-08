@@ -33,7 +33,7 @@ Directly imported from senior engineering (`https://github.com/primacyinfotechpv
 - **Client Adapters (`adapters/`)**: Multi-client support for Antigravity (`adapters/antigravity/run.py`), Codex (`adapters/codex/`), and Claude Code (`adapters/claude-code/`), unified via `adapters/install.py`.
 - **Registry & Source Catalog (`registry/`)**: Candidate admission, route mappings (`routes.json`), source indexing (`sources.json`), and locked dependencies (`dependencies.lock.json`).
 - **Comprehensive Documentation & Evidence (`docs/` & `evaluations/`)**: 19 detailed technical reports including Native Odoo testing, Odoo 20 browser verification, Indian GST & multicurrency settlement, PriERP GST/EDI sandboxes, and security notes.
-- **Automated Test Suite (`tests/`)**: 20 unit tests covering catalog QA, fixture isolation, and installation mechanics:
+- **Automated Test Suite (`tests/`)**: 36 unit & AppSec tests (33 core + 3 optional live-Odoo QA tests) covering catalog QA, security boundaries, fixture isolation, and installation mechanics:
   ```bash
   python3 -m unittest discover -s tests -v
   python3 scripts/build_catalog.py --check
@@ -42,7 +42,7 @@ Directly imported from senior engineering (`https://github.com/primacyinfotechpv
 ---
 
 ### 2. Global AI Engineering Skills (`skills/`)
-32+ specialized skills installed to `~/.gemini/config/skills/`, globally active across every conversation:
+59 specialized skills installed to `~/.gemini/config/skills/` (plus `~/.agents/skills/` and `~/.claude/skills/`):
 * **Primacy AI Engineering**:
   * `primacy-engineering` (24 playbooks, 6 profiles, bounded static mapper, Indian GST/EDI evidence)
 * **Odoo Core Architecture & Development**:
@@ -137,7 +137,7 @@ odoo-dev test-gen /path/to/addon/models/my_model.py
 
 # 5. Architectural Blueprint & Headless Page Screenshot
 odoo-dev blueprint custom.maintenance
-odoo-dev screenshot --url http://localhost:8069 --login admin --password admin --action-url "/odoo/action-123"
+ODOO_UAT_USER=... ODOO_UAT_PASSWORD=... odoo-dev screenshot --url http://localhost:8069 --action-url "/odoo/action-123"
 
 # 6. Database, AST File, Ghost Folder & Lint Auditors
 odoo-dev db-audit <dbname> --user odoo --host localhost
@@ -198,7 +198,7 @@ cd ~/piwd005-Ai
 git pull origin main
 ./install.sh
 
-# Verify installation & run 35-test CI suite:
+# Verify installation & run 36-test CI & AppSec suite:
 odoo-dev doctor
 super-dev doctor
 python3 -m unittest discover -s tests -v

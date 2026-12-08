@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   test-and-verify:
-    name: Unit Tests & Suite Verification
+    name: Unit Tests, Coverage & Suite Verification
     runs-on: ubuntu-latest
 
     steps:
@@ -31,20 +34,18 @@ jobs:
         run: |
           python -m playwright install --with-deps chromium
 
-      - name: Run Primacy AI Engineering Kit Test Suite
+      - name: Run Test Suite with Coverage Gate
         run: |
-          python3 -m unittest discover -s tests -v
+          python3 -m coverage run -m unittest discover -s tests -v
+          python3 -m coverage report --include="plugins/*/*.py" --show-missing --fail-under=45
 
       - name: Verify Source Catalog Integrity
         run: |
           python3 scripts/build_catalog.py --check
 
-      - name: Run odoo-dev Self-Diagnostic Check
+      - name: Run CLI Self-Diagnostics, Static Verify & Ops Checks
         run: |
           python3 bin/odoo-dev doctor
-
-      - name: Run Universal super-dev Self-Diagnostic, Verify & Ops Checks
-        run: |
           python3 bin/super-dev doctor
           python3 bin/super-dev verify bin/
           python3 bin/super-dev verify plugins/super-dev/

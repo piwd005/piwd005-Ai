@@ -1,17 +1,35 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Private-Ai AI Developer Suite - Reproducible Safe Installer
-# Installs skills, rules, odoo-dev & super-dev plugins, MCP tools, and CLI
-# with isolated venv, backup-before-overwrite, and atomic JSON writes.
+# piwd005-Ai AI Developer Suite - Reproducible Safe Installer
+# Installs skills, plugins, MCP tools, and CLI with isolated venv,
+# backup-before-overwrite, atomic JSON writes, and strict schema verification.
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_ROOT="$HOME/.local/share/piwd005-ai/backups/$(date +%Y%m%d_%H%M%S)"
 DRY_RUN=0
-if [ "${1:-}" = "--dry-run" ]; then
-    DRY_RUN=1
-    echo "[DRY-RUN] Previewing installation actions without modifying files."
+WITH_RULES=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) DRY_RUN=1 ;;
+        --with-rules) WITH_RULES=1 ;;
+        -h|--help)
+            echo "Usage: ./install.sh [--dry-run] [--with-rules]"
+            echo "  --dry-run     Preview installation steps without modifying files"
+            echo "  --with-rules  Also sync global rules to ~/.gemini/GEMINI.md, ~/.codex/AGENTS.md, ~/.claude/CLAUDE.md"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[DRY-RUN] Previewing piwd005-Ai installation without modifying files."
 fi
 
 backup_if_exists() {
@@ -26,7 +44,7 @@ backup_if_exists() {
 }
 
 echo "=========================================================="
-echo "🚀 Installing Private-Ai Developer Suite & AI Engineering Kit"
+echo "🚀 Installing piwd005-Ai Developer Suite & Engineering Kit"
 echo "=========================================================="
 
 # 1. Check Python 3
@@ -36,7 +54,7 @@ if ! command -v python3 &>/dev/null; then
 fi
 echo "✓ Python 3 detected: $(python3 --version)"
 
-# 2. Install Required Python Libraries into an isolated venv (never bypass PEP 668 silently)
+# 2. Install Required Python Libraries into an isolated venv
 echo ""
 echo "📦 Step 1: Installing Python Libraries into Isolated Venv..."
 VENV_DIR="$HOME/.local/share/piwd005-ai/venv"
@@ -55,22 +73,24 @@ if [ "$DRY_RUN" -eq 0 ]; then
     fi
     echo "✓ Python libraries installed cleanly ($VENV_PY)."
 else
-    echo "[DRY-RUN] Would create/update venv at $VENV_DIR using $SCRIPT_DIR/requirements.txt"
+    echo "[DRY-RUN] Would create/update venv at $VENV_DIR from $SCRIPT_DIR/requirements.txt"
 fi
 
-# Install Playwright browser binary without masking errors
-echo "🌐 Installing Playwright Chromium browser binary for visual verification..."
+# 3. Install Playwright browser binary
+echo "🌐 Step 2: Installing Playwright Chromium browser binary..."
 if [ "$DRY_RUN" -eq 0 ]; then
     if "$VENV_PY" -m playwright install chromium; then
         echo "✓ Chromium browser installed cleanly."
     else
-        echo "⚠ Warning: Playwright Chromium installation failed; browser tools may require manual 'playwright install chromium'."
+        echo "⚠ Warning: Playwright Chromium installation failed; browser tools will require manual 'playwright install chromium'."
     fi
+else
+    echo "[DRY-RUN] Would run: $VENV_PY -m playwright install chromium"
 fi
 
-# 3. Create Target Directories
+# 4. Prepare Directories
 echo ""
-echo "📁 Step 2: Preparing Target Directories..."
+echo "📁 Step 3: Preparing Target Directories..."
 if [ "$DRY_RUN" -eq 0 ]; then
     mkdir -p "$HOME/.gemini/config/skills"
     mkdir -p "$HOME/.gemini/config/plugins/odoo-dev"
@@ -78,22 +98,31 @@ if [ "$DRY_RUN" -eq 0 ]; then
     mkdir -p "$HOME/.gemini/antigravity/mcp/odoo-dev"
     mkdir -p "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev"
     mkdir -p "$HOME/.gemini/antigravity/mcp/super-dev"
+    mkdir -p "$HOME/.agents/skills" "$HOME/.codex" "$HOME/.claude/skills"
     mkdir -p "$HOME/.local/bin"
+else
+    echo "[DRY-RUN] Would ensure ~/.gemini, ~/.agents/skills, ~/.claude/skills, and ~/.local/bin directories"
 fi
 
-# 4. Copy Skills (with backup of pre-existing files)
-echo "📂 Step 3: Installing Global Skills (backing up existing targets if present)..."
+# 5. Copy Skills (with backup across Gemini, Codex/Agents, and Claude dirs)
+echo "📂 Step 4: Installing Global Skills (backing up existing targets if present)..."
 if [ "$DRY_RUN" -eq 0 ]; then
     for skill_dir in "$SCRIPT_DIR/skills/"*; do
         sname="$(basename "$skill_dir")"
         backup_if_exists "$HOME/.gemini/config/skills/$sname"
+        backup_if_exists "$HOME/.agents/skills/$sname"
+        backup_if_exists "$HOME/.claude/skills/$sname"
     done
     cp -r "$SCRIPT_DIR/skills/"* "$HOME/.gemini/config/skills/"
-    echo "✓ Skills installed in ~/.gemini/config/skills/"
+    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.agents/skills/"
+    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.claude/skills/"
+    echo "✓ Skills installed in ~/.gemini/config/skills/, ~/.agents/skills/, and ~/.claude/skills/"
+else
+    echo "[DRY-RUN] Would back up and sync $(ls -1 "$SCRIPT_DIR/skills" | wc -l) skills to ~/.gemini, ~/.agents, and ~/.claude"
 fi
 
-# 5. Copy Plugins (odoo-dev and super-dev)
-echo "🔌 Step 4: Installing Plugins & MCP Servers..."
+# 6. Copy Plugins (odoo-dev and super-dev)
+echo "🔌 Step 5: Installing Plugins & MCP Servers..."
 if [ "$DRY_RUN" -eq 0 ]; then
     backup_if_exists "$HOME/.gemini/config/plugins/odoo-dev"
     backup_if_exists "$HOME/.gemini/config/plugins/super-dev"
@@ -102,10 +131,12 @@ if [ "$DRY_RUN" -eq 0 ]; then
     cp -r "$SCRIPT_DIR/plugins/super-dev/"* "$HOME/.gemini/config/plugins/super-dev/"
     chmod +x "$HOME/.gemini/config/plugins/super-dev/mcp_server.py"
     echo "✓ Plugins installed in ~/.gemini/config/plugins/"
+else
+    echo "[DRY-RUN] Would back up and copy plugins/odoo-dev and plugins/super-dev"
 fi
 
-# 6. Configure Global MCP Servers atomically, preserving custom fields/env
-echo "⚙️ Step 5: Registering MCP Servers atomically in ~/.gemini/config/mcp_config.json..."
+# 7. Configure Global MCP Servers atomically
+echo "⚙️ Step 6: Registering MCP Servers atomically in ~/.gemini/config/mcp_config.json..."
 if [ "$DRY_RUN" -eq 0 ]; then
 "$VENV_PY" -c "
 import json, os, shutil, sys, tempfile, time
@@ -153,10 +184,12 @@ except Exception:
     raise
 "
 echo "✓ Global MCP servers (odoo-dev + super-dev) atomically registered."
+else
+    echo "[DRY-RUN] Would back up and atomically update ~/.gemini/config/mcp_config.json"
 fi
 
-# 7. Install CLI tools
-echo "🛠 Step 6: Installing super-dev & odoo-dev CLI Utilities to ~/.local/bin/..."
+# 8. Install CLI tools
+echo "🛠 Step 7: Installing super-dev & odoo-dev CLI Utilities to ~/.local/bin/..."
 if [ "$DRY_RUN" -eq 0 ]; then
     backup_if_exists "$HOME/.local/bin/super-dev"
     backup_if_exists "$HOME/.local/bin/odoo-dev"
@@ -173,10 +206,12 @@ if [ "$DRY_RUN" -eq 0 ]; then
         fi
     done
     echo "✓ CLI tools installed at ~/.local/bin/"
+else
+    echo "[DRY-RUN] Would install bin/super-dev and bin/odoo-dev to ~/.local/bin/"
 fi
 
-# 8. Dump MCP tool schemas & validate pre-packaged schemas explicitly
-echo "📋 Step 7: Generating & Validating MCP Tool Schemas..."
+# 9. Verify & Dump Live MCP Tool Schemas (fail loudly if servers cannot import)
+echo "📋 Step 8: Verifying MCP Servers & Generating Live Tool Schemas..."
 if [ "$DRY_RUN" -eq 0 ]; then
 "$VENV_PY" -c "
 import asyncio, importlib.util, json, os, sys
@@ -209,49 +244,44 @@ async def dump_schemas():
                 with open(os.path.join(d, f'{tool.name}.json'), 'w', encoding='utf-8') as f:
                     json.dump(t_dict, f, indent=2)
 
-try:
-    asyncio.run(dump_schemas())
-    print('✓ Live schemas dynamically generated and verified for odoo-dev & super-dev.')
-except Exception as e:
-    print(f'⚠ Warning: live schema generation failed ({e}); verifying pre-packaged schemas...', file=sys.stderr)
+asyncio.run(dump_schemas())
+print('✓ Both MCP servers imported cleanly and live schemas were generated (16 odoo-dev + 17 super-dev).')
 "
-if [ -d "$SCRIPT_DIR/mcp-schemas" ]; then
-    schema_count=$(find "$SCRIPT_DIR/mcp-schemas" -maxdepth 1 -name '*.json' | wc -l)
-    if [ "$schema_count" -eq 0 ]; then
-        echo "❌ Error: $SCRIPT_DIR/mcp-schemas exists but contains 0 .json files."
-        exit 1
-    fi
-    cp "$SCRIPT_DIR/mcp-schemas/"*.json "$HOME/.gemini/antigravity/mcp/odoo-dev/"
-    cp "$SCRIPT_DIR/mcp-schemas/"*.json "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev/"
-    echo "✓ Verified and synced $schema_count pre-packaged schema(s)."
-fi
+else
+    echo "[DRY-RUN] Would import both MCP servers in venv and generate live schemas"
 fi
 
-# 9. Install Global Directives & Rules with backups
-echo "📜 Step 8: Installing Global AI Directives & Rules (with backup)..."
+# 10. Install Plugin Rules + Optional Global Multi-Client Directives (--with-rules)
+echo "📜 Step 9: Installing Rules & Directives..."
 if [ "$DRY_RUN" -eq 0 ]; then
     backup_if_exists "$HOME/.gemini/config/AGENTS.md"
-    backup_if_exists "$HOME/.gemini/GEMINI.md"
-    backup_if_exists "$HOME/.codex/AGENTS.md"
-    backup_if_exists "$HOME/.claude/CLAUDE.md"
-
     cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
-    cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
     mkdir -p "$HOME/.gemini/config/plugins/odoo-dev/rules"
     cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
 
-    mkdir -p "$HOME/.agents/skills" "$HOME/.codex" "$HOME/.claude/skills"
-    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.agents/skills/"
-    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.codex/AGENTS.md"
-    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.claude/skills/"
-    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
-    echo "✓ Global rules and directives installed cleanly across Antigravity, Codex, and Claude Code."
+    if [ "$WITH_RULES" -eq 1 ]; then
+        backup_if_exists "$HOME/.gemini/GEMINI.md"
+        backup_if_exists "$HOME/.codex/AGENTS.md"
+        backup_if_exists "$HOME/.claude/CLAUDE.md"
+        cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
+        cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.codex/AGENTS.md"
+        cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+        echo "✓ Global rules updated across Antigravity, Codex (~/.codex/AGENTS.md), and Claude (~/.claude/CLAUDE.md)."
+    else
+        echo "ℹ Skipped overwriting ~/.gemini/GEMINI.md, ~/.codex/AGENTS.md, and ~/.claude/CLAUDE.md (pass --with-rules to update global client directives)."
+    fi
+else
+    echo "[DRY-RUN] Would install plugin rules (and global client rules if --with-rules)"
 fi
 
 echo ""
 echo "=========================================================="
-echo "🎉 SUCCESS: Private-Ai Suite installation completed!"
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "🎉 DRY-RUN COMPLETE: No files were modified."
+else
+    echo "🎉 SUCCESS: piwd005-Ai Developer Suite installed and verified!"
+    echo "Backups (if any pre-existing files existed): $BACKUP_ROOT"
+fi
 echo "=========================================================="
-echo "Backups (if any pre-existing files existed): $BACKUP_ROOT"
 echo "To verify:"
 echo "  odoo-dev doctor && super-dev doctor"

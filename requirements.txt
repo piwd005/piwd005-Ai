@@ -1,23 +1,23 @@
 # ==============================================================================
-# Private-Ai AI Developer Suite & Primacy AI Engineering Kit
-# Core Python Runtime Dependencies (Bounded Compatible Versions)
+# piwd005-Ai AI Developer Suite & Primacy AI Engineering Kit
+# Core Python Runtime Dependencies (Compatible Bounded Versions)
 # ==============================================================================
 
-# Fast MCP Server Framework
-mcp>=1.0.0,<2.0.0
+# Fast MCP Server Framework (2.x provides mcp.server.mcpserver.MCPServer)
+mcp>=2.3.0,<3.0.0
 
 # Odoo Static Analysis & Linters
-pylint-odoo>=9.0.0,<10.0.0
+pylint-odoo>=9.0.0,<11.0.0
 lxml>=4.9.0,<7.0.0
 
 # Odoo Remote Procedure Call (JSON-RPC)
 odoorpc>=0.10.1,<0.12.0
 
 # Document Parsers & Data Handlers
-pandas>=2.0.0,<3.0.0
+pandas>=2.0.0,<4.0.0
 openpyxl>=3.1.5,<4.0.0
 python-docx>=1.1.0,<2.0.0
-pypdf>=4.0.0,<7.0.0
+pypdf>=4.0.0,<8.0.0
 Pillow>=10.0.0,<13.0.0
 
 # Automated Testing & Coverage
