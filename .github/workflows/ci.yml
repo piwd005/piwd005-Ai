@@ -85,11 +85,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Tests, Schema Parity & Installer Dry-Run on macOS
+      - name: Run Unit Tests on macOS
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Verify MCP Schema Parity on macOS
+        run: python3 scripts/build_mcp_schemas.py --check
+
+      - name: Check Installer Syntax & Dry-Run on macOS
         run: |
-          python3 -m unittest discover -s tests -v
-          python3 scripts/build_mcp_schemas.py --check
           bash -n install.sh
-          ./install.sh --dry-run
+          ./install.sh --dry-run --with-rules --with-mcp-clients
+
+      - name: Run CLI Doctors on macOS
+        run: |
           python3 bin/odoo-dev doctor
           python3 bin/super-dev doctor

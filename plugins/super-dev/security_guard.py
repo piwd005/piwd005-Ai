@@ -79,7 +79,7 @@ def _is_overly_broad_root(candidate: Path) -> bool:
     except OSError:
         return True
     home_resolved = Path.home().resolve()
-    broad = {
+    raw_broad = [
         Path("/"),
         Path("/etc"),
         Path("/usr"),
@@ -90,10 +90,20 @@ def _is_overly_broad_root(candidate: Path) -> bool:
         Path("/boot"),
         Path("/root"),
         Path("/tmp"),
-        Path(tempfile.gettempdir()).resolve(),
+        Path("/var/tmp"),
+        Path("/private/tmp"),
+        Path("/private/var/tmp"),
+        Path(tempfile.gettempdir()),
         home_resolved,
-        (home_resolved / "Downloads").resolve(),
-    }
+        home_resolved / "Downloads",
+    ]
+    broad = set()
+    for bp in raw_broad:
+        broad.add(bp)
+        try:
+            broad.add(bp.resolve())
+        except OSError:
+            pass
     return resolved in broad
 
 
