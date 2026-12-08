@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/piwd005/piwd005-Ai/actions/workflows/ci.yml/badge.svg)](https://github.com/piwd005/piwd005-Ai/actions/workflows/ci.yml)
 
-A unified, production-hardened Universal Super-AI developer environment combining the official **Primacy AI Engineering Kit v0.3.5** with the **Universal Polyglot Super-AI Platform**: **59+ specialized engineering skills**, the **Universal Nona-Persona Mandate (9 Principal Disciplines)**, the **27 Unbreakable Laws of Principal Engineering**, the **Universal 4-Stage Pre-Deploy Safety Gate**, the **super-dev polyglot CLI**, the **odoo-dev MCP Server with 16 automated tools**, and automated **Playwright visual inspection & Functional UAT reporting**.
+A unified, production-hardened Universal Super-AI developer environment combining the official **Primacy AI Engineering Kit v0.3.5** with the **Universal Polyglot Super-AI Platform**: **59+ specialized engineering skills**, the **Universal Nona-Persona Mandate (9 Principal Disciplines)**, the **27 Unbreakable Laws of Principal Engineering**, the **Universal 4-Stage Pre-Deploy Safety Gate**, dual **MCP Servers (`odoo-dev` 16 tools + `super-dev` 17 tools = 33 native tools)**, and automated **Playwright visual inspection & Functional UAT `.docx` reporting**.
 
 Covers all software engineering: Enterprise ERP (Odoo 18, 19, 20), Mobile Engineering (Android Kotlin, Jetpack Compose, MVVM/Clean Architecture), Enterprise PHP (Laravel since 2023, CodeIgniter since 2021, Core PHP/MySQL), Fullstack Web (React 19, Next.js), Distributed Systems & APIs (FastAPI, Webhooks, OAuth2, Microservices EDA), Databases (PostgreSQL DBA, Redis), Cloud & DevOps (Docker, CI/CD), AppSec (OWASP SAST), and Design Systems (WCAG 2.2 AAA, Boundless Layouts).
 
@@ -167,13 +167,15 @@ super-dev sec /path/to/project
 # 3. Multi-Viewport Playwright QA + Timing + 4xx/5xx + WCAG A11y + .docx Report
 super-dev web-audit http://localhost:3000 --out /path/to/Web_QA_Report.docx
 
-# 4. Pre-Review Git Diff, API Suite, Database & Docker/Ops Auditors
+# 4. Pre-Review Git Diff, Risk Scoring, SLO Latency, API, DB & Ops Auditors
 super-dev git-audit /path/to/repo
+super-dev diff-risk /path/to/repo
+super-dev slo-probe http://localhost:8000/health --requests 20 --p95-budget 200
 super-dev api-suite http://localhost:8000 --endpoints GET:/health,GET:/api/items
 super-dev db-check /path/to/app.db   # or postgresql://user:pass@host/db
 super-dev ops-audit /path/to/project
 
-# 5. Unified Executive Engineering Audit Report (.docx) for Any Stack
+# 5. Unified Executive Engineering Audit Report (.docx) & Native MCP Server (17 Tools)
 super-dev audit-report /path/to/project --run-tests --url http://localhost:3000 --out /path/to/Audit_Report.docx
 
 # 6. Polyglot Starter Test Generator & PHP/Architecture Scaffolding
@@ -188,7 +190,7 @@ super-dev blueprint OrderService --type fullstack --stack "FastAPI + React + Pos
 
 ### 1. Low / Medium / High Model Parity Design
 - **[Section 0 Checklist (`AGENTS.md`)](AGENTS.md):** Front-loads all non-negotiable gates at the very top of `AGENTS.md` so even tighter context budgets (`Low` / `Medium`) never miss UAT, pre-upgrade, mobile, or Git safety laws.
-- **Deterministic CLI Engines:** Heavy discovery, Playwright error trapping, static audits, `.docx` building, and pass/fail gates run in Python (`odoo-dev` & `super-dev`), keeping every model tier consistent and cost-efficient.
+- **Deterministic CLI + Dual MCP Engines:** Heavy discovery, Playwright error trapping, static audits, `.docx` building, and pass/fail gates run in Python (`odoo-dev` 16 MCP tools + `super-dev` 17 MCP tools), keeping every model tier consistent and cost-efficient.
 
 ### 2. Sync Any Workstation (Office PC / Home PC)
 ```bash
@@ -196,7 +198,7 @@ cd ~/piwd005-Ai
 git pull origin main
 ./install.sh
 
-# Verify installation & run 34-test CI suite:
+# Verify installation & run 35-test CI suite:
 odoo-dev doctor
 super-dev doctor
 python3 -m unittest discover -s tests -v

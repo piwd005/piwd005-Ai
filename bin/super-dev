@@ -122,7 +122,17 @@ def main():
     p_ar.add_argument("--url", default=None, help="Optional live web URL for multi-viewport visual QA")
     p_ar.add_argument("--run-tests", action="store_true", help="Also run detected native test suites")
 
-    # 17. odoo (Delegates to bin/odoo-dev)
+    # 17. diff-risk
+    p_dr = subparsers.add_parser("diff-risk", help="Analyze git diff blast radius & risk score (LOW/MEDIUM/HIGH/CRITICAL)")
+    p_dr.add_argument("path", default=".", nargs="?", help="Git repository path (default: .)")
+
+    # 18. slo-probe
+    p_sp = subparsers.add_parser("slo-probe", help="Measure p50/p95/p99 HTTP latency and error rate against an endpoint")
+    p_sp.add_argument("url", help="Target URL to probe")
+    p_sp.add_argument("--requests", type=int, default=10, help="Number of requests (default: 10)")
+    p_sp.add_argument("--p95-budget", type=int, default=500, help="p95 latency budget in ms (default: 500)")
+
+    # 19. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
@@ -180,6 +190,13 @@ def main():
         out = super_engine.super_audit_report(os.path.abspath(args.path), args.out, args.url, args.run_tests)
         print(out)
         if "VERDICT: FAIL" in out:
+            sys.exit(1)
+    elif args.command == "diff-risk":
+        print(super_engine.super_diff_risk(os.path.abspath(args.path)))
+    elif args.command == "slo-probe":
+        out = super_engine.super_slo_probe(args.url, args.requests, args.p95_budget)
+        print(out)
+        if '"VERDICT": "FAIL"' in out:
             sys.exit(1)
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")

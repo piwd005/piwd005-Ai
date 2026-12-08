@@ -263,6 +263,22 @@ class TestOrder(models.Model):
             self.assertIn("VERDICT: PASS", res)
             self.assertTrue(os.path.isfile(out_docx))
 
+    def test_super_diff_risk_and_mcp_server_tools(self):
+        """Test super_diff_risk JSON output and super-dev MCP server tool registration."""
+        import asyncio, importlib.util, json
+        dr = json.loads(super_engine.super_diff_risk(repo_root))
+        self.assertIn(dr["risk"], ("LOW", "MEDIUM", "HIGH", "CRITICAL"))
+
+        srv_path = os.path.join(repo_root, "plugins", "super-dev", "mcp_server.py")
+        spec = importlib.util.spec_from_file_location("super_mcp_srv", srv_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        tools = asyncio.run(mod.server.list_tools())
+        names = {t.name for t in tools}
+        self.assertGreaterEqual(len(names), 17)
+        for expected in ("super_context", "super_verify", "super_web_audit", "super_audit_report", "super_diff_risk", "super_slo_probe"):
+            self.assertIn(expected, names)
+
 
 if __name__ == "__main__":
     unittest.main()

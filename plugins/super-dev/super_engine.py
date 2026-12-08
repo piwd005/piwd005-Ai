@@ -1584,6 +1584,105 @@ def super_audit_report(
     return f"AUDIT REPORT GENERATED: {summary['path']} ({summary['bytes']} bytes) | VERDICT: {overall}"
 
 
+def super_diff_risk(target_path: str = ".") -> str:
+    """Analyze git diff blast radius & risk score (LOW/MEDIUM/HIGH/CRITICAL) and recommend targeted checks."""
+    root = os.path.abspath(target_path)
+    if not shutil.which("git"):
+        return "Error: git is not installed."
+    st = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True, timeout=15)
+    if st.returncode != 0:
+        return f"Not a git repository: {root}"
+
+    changed = [ln[3:].strip().split(" -> ")[-1] for ln in st.stdout.splitlines() if ln.strip()]
+    if not changed:
+        return json.dumps({"path": root, "changed_files": 0, "risk": "LOW", "reasons": ["Clean working tree"], "recommended_checks": []}, indent=2)
+
+    score = 0
+    reasons: List[str] = []
+    checks: List[str] = ["super-dev git-audit ."]
+
+    for f in changed:
+        fl = f.lower()
+        if any(k in fl for k in ("auth", "security", "permission", "acl", "ir.model.access", "middleware", "jwt", "oauth")):
+            score += 3
+            reasons.append(f"Security/Auth surface touched: {f}")
+            checks.append("super-dev sec .")
+        if any(k in fl for k in ("migration", "alembic", "schema", "models/", ".sql")):
+            score += 2
+            reasons.append(f"Data/Schema layer touched: {f}")
+        if any(k in fl for k in ("package.json", "requirements.txt", "composer.json", "build.gradle", "dockerfile", "docker-compose", ".github/workflows")):
+            score += 2
+            reasons.append(f"Build/Dependency/Infra config touched: {f}")
+            checks.append("super-dev ops-audit .")
+
+    has_test_change = any("test" in f.lower() for f in changed)
+    if not has_test_change and len(changed) >= 2:
+        score += 1
+        reasons.append("Multiple files changed without matching test updates")
+        checks.append("super-dev verify . --run-tests")
+
+    risk = "CRITICAL" if score >= 6 else ("HIGH" if score >= 4 else ("MEDIUM" if score >= 2 else "LOW"))
+    return json.dumps(
+        {
+            "path": root,
+            "changed_files": len(changed),
+            "risk": risk,
+            "score": score,
+            "reasons": sorted(set(reasons)) or ["Standard localized change"],
+            "recommended_checks": sorted(set(checks)),
+        },
+        indent=2,
+    )
+
+
+def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500) -> str:
+    """Measure p50/p95/p99 HTTP latency and error rate against an endpoint."""
+    import urllib.request
+    import urllib.error
+
+    n = max(1, min(int(requests_count), 100))
+    latencies: List[int] = []
+    errors = 0
+
+    for _ in range(n):
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                _ = resp.read(1024)
+                ms = int((time.time() - t0) * 1000)
+                latencies.append(ms)
+                if resp.status >= 500:
+                    errors += 1
+        except Exception:
+            latencies.append(int((time.time() - t0) * 1000))
+            errors += 1
+
+    latencies.sort()
+    p50 = latencies[int(0.50 * (len(latencies) - 1))]
+    p95 = latencies[int(0.95 * (len(latencies) - 1))]
+    p99 = latencies[int(0.99 * (len(latencies) - 1))]
+    err_rate = round((errors / n) * 100.0, 2)
+    verdict = "FAIL" if (errors > 0 or p95 > p95_budget_ms) else "PASS"
+
+    return json.dumps(
+        {
+            "url": url,
+            "requests": n,
+            "errors": errors,
+            "error_rate_pct": err_rate,
+            "min_ms": latencies[0],
+            "p50_ms": p50,
+            "p95_ms": p95,
+            "p99_ms": p99,
+            "max_ms": latencies[-1],
+            "p95_budget_ms": p95_budget_ms,
+            "VERDICT": verdict,
+        },
+        indent=2,
+    )
+
+
+
 
 
 

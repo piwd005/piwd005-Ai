@@ -75,10 +75,11 @@ echo "🔌 Step 4: Installing Plugins & MCP Servers..."
 cp -r "$SCRIPT_DIR/plugins/odoo-dev/"* "$HOME/.gemini/config/plugins/odoo-dev/"
 chmod +x "$HOME/.gemini/config/plugins/odoo-dev/mcp_server.py"
 cp -r "$SCRIPT_DIR/plugins/super-dev/"* "$HOME/.gemini/config/plugins/super-dev/"
+chmod +x "$HOME/.gemini/config/plugins/super-dev/mcp_server.py"
 echo "✓ Plugins installed in ~/.gemini/config/plugins/"
 
-# 6. Configure Global MCP Server
-echo "⚙️ Step 5: Registering MCP Server in ~/.gemini/config/mcp_config.json..."
+# 6. Configure Global MCP Servers (odoo-dev + super-dev)
+echo "⚙️ Step 5: Registering MCP Servers in ~/.gemini/config/mcp_config.json..."
 python3 -c "
 import json, os
 
@@ -94,10 +95,14 @@ servers['odoo-dev'] = {
     'command': '/usr/bin/python3',
     'args': [os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py')]
 }
+servers['super-dev'] = {
+    'command': '/usr/bin/python3',
+    'args': [os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py')]
+}
 with open(cfg_path, 'w') as f:
     json.dump(data, f, indent=2)
 "
-echo "✓ Global MCP server registered."
+echo "✓ Global MCP servers (odoo-dev + super-dev) registered."
 
 # 7. Install CLI tools
 echo "🛠 Step 6: Installing super-dev & odoo-dev CLI Utilities to ~/.local/bin/..."
@@ -114,33 +119,42 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
         fi
     fi
 done
-echo "✓ CLI tool installed at ~/.local/bin/odoo-dev"
+echo "✓ CLI tools installed at ~/.local/bin/"
 
-# 8. Dump MCP tool schemas
+# 8. Dump MCP tool schemas (odoo-dev + super-dev)
 echo "📋 Step 7: Generating MCP Tool Schemas..."
 python3 -c "
-import asyncio, json, os, sys
-sys.path.insert(0, os.path.expanduser('~/.gemini/config/plugins/odoo-dev'))
-try:
-    import mcp_server
-    async def dump_schemas():
-        tools = await mcp_server.server.list_tools()
-        dirs = [
+import asyncio, importlib.util, json, os
+
+def load_mod(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+async def dump_schemas():
+    targets = [
+        (os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/odoo-dev'),
-            os.path.expanduser('~/.gemini/antigravity/mcp/odoo-dev_odoo-dev')
-        ]
+            os.path.expanduser('~/.gemini/antigravity/mcp/odoo-dev_odoo-dev'),
+        ]),
+        (os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py'), [
+            os.path.expanduser('~/.gemini/antigravity/mcp/super-dev'),
+        ]),
+    ]
+    for srv_path, dirs in targets:
+        mod = load_mod('mcp_srv', srv_path)
+        tools = await mod.server.list_tools()
         for d in dirs:
             os.makedirs(d, exist_ok=True)
             for tool in tools:
-                t_dict = {
-                    'name': tool.name,
-                    'description': tool.description,
-                    'parameters': tool.input_schema
-                }
+                t_dict = {'name': tool.name, 'description': tool.description, 'parameters': tool.input_schema}
                 with open(os.path.join(d, f'{tool.name}.json'), 'w') as f:
                     json.dump(t_dict, f, indent=2)
+
+try:
     asyncio.run(dump_schemas())
-    print('✓ Live schemas dynamically generated.')
+    print('✓ Live schemas dynamically generated for odoo-dev & super-dev.')
 except Exception as e:
     print(f'Notice: dynamic schema generation skipped ({e}), deploying pre-packaged schemas...')
 "
