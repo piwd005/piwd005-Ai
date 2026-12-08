@@ -115,7 +115,14 @@ def main():
     p_tg.add_argument("file", help="Source file path (.py, .php, .ts, .tsx, .js)")
     p_tg.add_argument("--output", default=None, help="Optional test output file path")
 
-    # 16. odoo (Delegates to bin/odoo-dev)
+    # 16. audit-report
+    p_ar = subparsers.add_parser("audit-report", help="Run Context + Verify + Ops + Git (+ optional Web QA) and generate executive .docx report")
+    p_ar.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+    p_ar.add_argument("--out", default=None, help="Output .docx report path")
+    p_ar.add_argument("--url", default=None, help="Optional live web URL for multi-viewport visual QA")
+    p_ar.add_argument("--run-tests", action="store_true", help="Also run detected native test suites")
+
+    # 17. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
@@ -169,6 +176,11 @@ def main():
             sys.exit(1)
     elif args.command == "test-gen":
         print(super_engine.super_test_gen(os.path.abspath(args.file), os.path.abspath(args.output) if args.output else None))
+    elif args.command == "audit-report":
+        out = super_engine.super_audit_report(os.path.abspath(args.path), args.out, args.url, args.run_tests)
+        print(out)
+        if "VERDICT: FAIL" in out:
+            sys.exit(1)
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):

@@ -1510,5 +1510,80 @@ def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
     return content
 
 
+def super_audit_report(
+    target_path: str = ".",
+    out_docx: Optional[str] = None,
+    url: Optional[str] = None,
+    run_tests: bool = False,
+) -> str:
+    """Unified one-command Polyglot Engineering Audit & Executive .docx Report (Context + Verify + Ops + Git + Optional Web)."""
+    root = os.path.abspath(target_path)
+    ctx = json.loads(super_context(root))
+    ver_out = super_verify(root, run_tests=run_tests)
+    ops_out = super_ops_audit(root)
+    git_out = super_git_audit(root)
+    web_out = super_web_audit(url) if url else None
+
+    ver_status = "FAIL" if "OVERALL VERIFY VERDICT: FAIL" in ver_out else "PASS"
+    ops_status = "FAIL" if "VERDICT: FAIL" in ops_out else "PASS"
+    git_status = "INFO" if git_out.startswith("Not a git repository") else ("FAIL" if "VERDICT: FAIL" in git_out else "PASS")
+    web_status = ("FAIL" if "VERDICT: FAIL" in web_out else "PASS") if web_out else "INFO"
+
+    def _pick_summary(txt: str, idx: int, default: str) -> str:
+        lns = txt.splitlines()
+        if not lns:
+            return default
+        return lns[idx] if len(lns) > abs(idx) else lns[-1]
+
+    overall = "FAIL" if "FAIL" in (ver_status, ops_status, git_status, web_status) else "PASS"
+    dest = out_docx or f"/tmp/{os.path.basename(root)}_Engineering_Audit_Report.docx"
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for sp in (
+        os.path.join(repo_root, "skills", "odoo-uat-reporter", "scripts"),
+        os.path.expanduser("~/.gemini/config/skills/odoo-uat-reporter/scripts"),
+    ):
+        if os.path.isdir(sp) and sp not in sys.path:
+            sys.path.insert(0, sp)
+    from odoo_docx_builder import UATDocxReport
+
+    rep = UATDocxReport(
+        f"Engineering Audit & Readiness Report — {os.path.basename(root)}",
+        f"Stacks: {', '.join(ctx['stacks'])} | Branch: {ctx.get('git_branch') or 'N/A'} | Verdict: {overall}",
+    )
+    rep.add_heading("1. Executive Summary")
+    rep.add_table(
+        ["Gate", "Status", "Summary"],
+        [
+            ["Code & SAST Verification", ver_status, _pick_summary(ver_out, -2, ver_status)],
+            ["DevOps / Container Hygiene", ops_status, _pick_summary(ops_out, 1, ops_status)],
+            ["Git Pre-Review Audit", git_status, _pick_summary(git_out, -2, git_status)],
+            ["Live Web Multi-Viewport QA", web_status, _pick_summary(web_out, -1, web_status) if web_out else "No --url supplied (skipped)"],
+        ],
+        [2.2, 1.0, 4.0],
+        status_col=1,
+    )
+    rep.add_heading("2. Codebase Inventory")
+    rep.add_table(
+        ["Property", "Detected Value"],
+        [
+            ["Path", root],
+            ["Stacks", ", ".join(ctx["stacks"])],
+            ["Configs", ", ".join(ctx["configs"]) or "None"],
+            ["Env Keys (names only)", ", ".join(ctx["env_keys"][:15]) or "None"],
+            ["Sample Entrypoints", ", ".join(ctx["entrypoints"][:12]) or "None"],
+        ],
+        [2.2, 5.0],
+    )
+    if web_out:
+        rep.add_heading("3. Multi-Viewport Visual Evidence")
+        for lbl, shot in [("Desktop (1440x900)", "/tmp/super_audit_desktop.png"), ("Tablet (768x1024)", "/tmp/super_audit_tablet.png"), ("Mobile (390x844)", "/tmp/super_audit_mobile.png")]:
+            if os.path.isfile(shot):
+                rep.add_evidence(shot, f"{lbl} — {url}")
+    summary = rep.save_and_verify(dest)
+    return f"AUDIT REPORT GENERATED: {summary['path']} ({summary['bytes']} bytes) | VERDICT: {overall}"
+
+
+
 
 

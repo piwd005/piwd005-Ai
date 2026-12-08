@@ -252,6 +252,17 @@ class TestOrder(models.Model):
                 with open(os.path.join(schema_dir, fn), "r", encoding="utf-8") as jf:
                     json.load(jf)
 
+    def test_super_audit_report_generates_docx(self):
+        """Test unified super_audit_report builds a non-empty .docx executive report."""
+        with tempfile.TemporaryDirectory() as td:
+            py_f = os.path.join(td, "app.py")
+            with open(py_f, "w") as f:
+                f.write("def ok():\n    return 1\n")
+            out_docx = os.path.join(td, "Audit.docx")
+            res = super_engine.super_audit_report(td, out_docx=out_docx)
+            self.assertIn("VERDICT: PASS", res)
+            self.assertTrue(os.path.isfile(out_docx))
+
 
 if __name__ == "__main__":
     unittest.main()

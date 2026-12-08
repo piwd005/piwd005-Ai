@@ -173,7 +173,10 @@ super-dev api-suite http://localhost:8000 --endpoints GET:/health,GET:/api/items
 super-dev db-check /path/to/app.db   # or postgresql://user:pass@host/db
 super-dev ops-audit /path/to/project
 
-# 5. Polyglot Starter Test Generator & PHP/Architecture Scaffolding
+# 5. Unified Executive Engineering Audit Report (.docx) for Any Stack
+super-dev audit-report /path/to/project --run-tests --url http://localhost:3000 --out /path/to/Audit_Report.docx
+
+# 6. Polyglot Starter Test Generator & PHP/Architecture Scaffolding
 super-dev test-gen /path/to/OrderService.php
 super-dev php scaffold laravel action CreateOrder
 super-dev blueprint OrderService --type fullstack --stack "FastAPI + React + PostgreSQL"
@@ -193,7 +196,7 @@ cd ~/piwd005-Ai
 git pull origin main
 ./install.sh
 
-# Verify installation & run 32-test CI suite:
+# Verify installation & run 34-test CI suite:
 odoo-dev doctor
 super-dev doctor
 python3 -m unittest discover -s tests -v

@@ -48,6 +48,7 @@ jobs:
           python3 bin/super-dev doctor
           python3 bin/super-dev verify bin/
           python3 bin/super-dev verify plugins/super-dev/
+          python3 bin/super-dev verify plugins/odoo-dev/
           python3 bin/super-dev ops-audit .
           python3 bin/super-dev context . > /dev/null
 

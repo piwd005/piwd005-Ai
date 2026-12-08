@@ -1423,26 +1423,25 @@ def odoo_audit_database(
             ("purchase_order_line", "purchase_order", "order_id"),
         ]
         leaks_found = 0
+        from psycopg2 import sql as pg_sql
         for child_tbl, parent_tbl, fk in company_leak_queries:
-            cur.execute(f"""
-                SELECT EXISTS (
-                    SELECT FROM information_schema.tables
-                    WHERE table_name = '{child_tbl}'
-                ) AND EXISTS (
-                    SELECT FROM information_schema.tables
-                    WHERE table_name = '{parent_tbl}'
-                );
-            """)
+            cur.execute(
+                "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = %s) "
+                "AND EXISTS (SELECT FROM information_schema.tables WHERE table_name = %s);",
+                (child_tbl, parent_tbl),
+            )
             both_exist = cur.fetchone()[0]
             if both_exist:
-                cur.execute(f"""
-                    SELECT count(*)
-                    FROM {child_tbl} c
-                    JOIN {parent_tbl} p ON c.{fk} = p.id
-                    WHERE c.company_id IS NOT NULL
-                      AND p.company_id IS NOT NULL
-                      AND c.company_id != p.company_id;
-                """)
+                q = pg_sql.SQL(
+                    "SELECT count(*) FROM {child} c JOIN {parent} p ON c.{fk} = p.id "
+                    "WHERE c.company_id IS NOT NULL AND p.company_id IS NOT NULL "
+                    "AND c.company_id != p.company_id;"
+                ).format(
+                    child=pg_sql.Identifier(child_tbl),
+                    parent=pg_sql.Identifier(parent_tbl),
+                    fk=pg_sql.Identifier(fk),
+                )
+                cur.execute(q)
                 mismatches = cur.fetchone()[0]
                 if mismatches > 0:
                     leaks_found += mismatches
