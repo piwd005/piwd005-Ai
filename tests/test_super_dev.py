@@ -241,8 +241,16 @@ class TestOrder(models.Model):
         import json
         root_agents = os.path.join(repo_root, "AGENTS.md")
         plugin_agents = os.path.join(repo_root, "plugins", "odoo-dev", "rules", "AGENTS.md")
+        root_gemini = os.path.join(repo_root, "GEMINI.md")
+        deep_laws = os.path.join(repo_root, "docs", "PRINCIPAL_ENGINEERING_LAWS.md")
         with open(root_agents, "r", encoding="utf-8") as f1, open(plugin_agents, "r", encoding="utf-8") as f2:
-            self.assertEqual(f1.read(), f2.read(), "plugins/odoo-dev/rules/AGENTS.md drifted from AGENTS.md")
+            agents_txt = f1.read()
+            self.assertEqual(agents_txt, f2.read(), "plugins/odoo-dev/rules/AGENTS.md drifted from AGENTS.md")
+        with open(root_gemini, "r", encoding="utf-8") as fg:
+            gemini_txt = fg.read()
+        self.assertLessEqual(len(agents_txt.encode("utf-8")), 22000, "AGENTS.md exceeded 22KB portability/truncation budget")
+        self.assertLessEqual(len(gemini_txt.encode("utf-8")), 22000, "GEMINI.md exceeded 22KB portability/truncation budget")
+        self.assertTrue(os.path.isfile(deep_laws), "Missing docs/PRINCIPAL_ENGINEERING_LAWS.md")
 
         skills_dir = os.path.join(repo_root, "skills")
         for entry in os.listdir(skills_dir):

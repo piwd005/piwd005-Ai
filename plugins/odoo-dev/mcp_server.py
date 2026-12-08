@@ -1738,11 +1738,14 @@ def odoo_doctor(host: str = "localhost", rpc_port: int = 8069) -> str:
     repo_agents = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "AGENTS.md")
     target_agents = agents_path if os.path.exists(agents_path) else (repo_agents if os.path.exists(repo_agents) else None)
     if target_agents:
-        law_count = 23
+        law_count = 27
         try:
             with open(target_agents, "r", encoding="utf-8") as f:
                 content = f.read()
                 matches = re.findall(r"^###\s+(\d+)\.", content, re.MULTILINE)
+                if not matches and "The 27 Engineering Laws" in content:
+                    laws_block = content.split("The 27 Engineering Laws", 1)[1].split("\n---", 1)[0]
+                    matches = re.findall(r"^(\d+)\.\s+\*\*", laws_block, re.MULTILINE)
                 if matches:
                     law_count = len(matches)
         except Exception:

@@ -4,4 +4,5 @@ Run `python3 adapters/install.py --project /absolute/project --client claude-cod
 kit root for preview. Add --apply after reviewing it. Read [installation and rollback](../../docs/INSTALLATION.md)
 for the shared-directory conflict rule and actual-client discovery protocol.
 The adapter copies the canonical source. It registers no MCP tools and grants no permissions.
+For global workstation installation (all 59 skills, compact `CLAUDE.md`, and `~/.claude/mcp_config.json`), run `./install.sh --with-rules` from the repository root.
 Status is CREATED for copied files. Live discovery and functional verification remain NOT_RUN.

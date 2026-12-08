@@ -251,27 +251,72 @@ else
     echo "[DRY-RUN] Would import both MCP servers in venv and generate live schemas"
 fi
 
-# 10. Install Plugin Rules + Optional Global Multi-Client Directives (--with-rules)
-echo "📜 Step 9: Installing Rules & Directives..."
+# 10. Install Plugin Rules, Deep Reference Doc, Client MCP Templates & Optional Global Rules (--with-rules)
+echo "📜 Step 9: Installing Rules, Deep Reference & Client MCP Templates..."
 if [ "$DRY_RUN" -eq 0 ]; then
+    mkdir -p "$HOME/.local/share/piwd005-ai/docs" "$HOME/.gemini/config/docs"
+    cp "$SCRIPT_DIR/docs/PRINCIPAL_ENGINEERING_LAWS.md" "$HOME/.local/share/piwd005-ai/docs/PRINCIPAL_ENGINEERING_LAWS.md"
+    cp "$SCRIPT_DIR/docs/PRINCIPAL_ENGINEERING_LAWS.md" "$HOME/.gemini/config/docs/PRINCIPAL_ENGINEERING_LAWS.md"
+
     backup_if_exists "$HOME/.gemini/config/AGENTS.md"
     cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
     mkdir -p "$HOME/.gemini/config/plugins/odoo-dev/rules"
     cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
 
+    # Write portable Claude Code & Codex MCP config snippets (non-destructive to existing auth/settings)
+    "$VENV_PY" -c "
+import json, os, sys, tempfile
+
+py_exec = sys.executable
+odoo_srv = os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py')
+super_srv = os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py')
+
+claude_mcp = os.path.expanduser('~/.claude/mcp_config.json')
+os.makedirs(os.path.dirname(claude_mcp), exist_ok=True)
+payload = json.dumps({
+    'mcpServers': {
+        'odoo-dev': {'command': py_exec, 'args': [odoo_srv]},
+        'super-dev': {'command': py_exec, 'args': [super_srv]},
+    }
+}, indent=2) + '\n'
+fd, tmp = tempfile.mkstemp(prefix='.claude_mcp_', dir=os.path.dirname(claude_mcp))
+with os.fdopen(fd, 'w', encoding='utf-8') as f:
+    f.write(payload)
+os.replace(tmp, claude_mcp)
+
+codex_mcp = os.path.expanduser('~/.codex/mcp_servers.piwd005.toml')
+os.makedirs(os.path.dirname(codex_mcp), exist_ok=True)
+toml_body = (
+    '# Copy or include these tables in ~/.codex/config.toml to enable piwd005-Ai MCP tools in Codex\n'
+    '[mcp_servers.odoo-dev]\n'
+    f'command = {json.dumps(py_exec)}\n'
+    f'args = [{json.dumps(odoo_srv)}]\n\n'
+    '[mcp_servers.super-dev]\n'
+    f'command = {json.dumps(py_exec)}\n'
+    f'args = [{json.dumps(super_srv)}]\n'
+)
+fd2, tmp2 = tempfile.mkstemp(prefix='.codex_mcp_', dir=os.path.dirname(codex_mcp))
+with os.fdopen(fd2, 'w', encoding='utf-8') as f:
+    f.write(toml_body)
+os.replace(tmp2, codex_mcp)
+"
+    echo "✓ Installed deep laws doc + Claude (~/.claude/mcp_config.json) & Codex (~/.codex/mcp_servers.piwd005.toml) MCP templates."
+
     if [ "$WITH_RULES" -eq 1 ]; then
         backup_if_exists "$HOME/.gemini/GEMINI.md"
+        backup_if_exists "$HOME/.gemini/config/GEMINI.md"
         backup_if_exists "$HOME/.codex/AGENTS.md"
         backup_if_exists "$HOME/.claude/CLAUDE.md"
         cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
+        cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/config/GEMINI.md"
         cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.codex/AGENTS.md"
         cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
-        echo "✓ Global rules updated across Antigravity, Codex (~/.codex/AGENTS.md), and Claude (~/.claude/CLAUDE.md)."
+        echo "✓ Global rules updated across Antigravity (~/.gemini/), Codex (~/.codex/AGENTS.md), and Claude (~/.claude/CLAUDE.md)."
     else
-        echo "ℹ Skipped overwriting ~/.gemini/GEMINI.md, ~/.codex/AGENTS.md, and ~/.claude/CLAUDE.md (pass --with-rules to update global client directives)."
+        echo "ℹ Skipped overwriting ~/.gemini/GEMINI.md, ~/.gemini/config/GEMINI.md, ~/.codex/AGENTS.md, and ~/.claude/CLAUDE.md (pass --with-rules to update global client directives)."
     fi
 else
-    echo "[DRY-RUN] Would install plugin rules (and global client rules if --with-rules)"
+    echo "[DRY-RUN] Would install deep laws doc, plugin rules, client MCP templates (and global client rules if --with-rules)"
 fi
 
 echo ""
