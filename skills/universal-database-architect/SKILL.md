@@ -10,6 +10,8 @@ description: >-
 
 # Lead Database Architect & DBA Handbook
 
+> **Scope Boundary**: Use this skill for **multi-engine schema design, Redis caching, MySQL, partitioning, and PgBouncer pooling**. For **PostgreSQL-specific `EXPLAIN ANALYZE`, `CREATE INDEX CONCURRENTLY`, and `SELECT FOR UPDATE` deadlock patterns**, use `postgres-dba-guru`.
+
 Design high-throughput, enterprise-scale database architectures that guarantee ACID transactions, sub-millisecond query execution, and zero downtime.
 
 ---

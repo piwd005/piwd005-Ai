@@ -10,6 +10,8 @@ description: >-
 
 # Principal Application Security Auditor Handbook
 
+> **Scope Boundary**: Use this skill for **deep AppSec architecture, cryptography (Argon2id/AES-GCM), JWT/RBAC, and threat modeling**. For a **compact OWASP Top 10 SAST checklist**, use `owasp-security-auditor`; for **Odoo-specific ACL/SQL/XSS rules**, use `odoo-security`.
+
 Enforce zero-trust security architecture, eliminate code vulnerabilities, and guarantee compliance with OWASP Top 10 across all languages.
 
 ---

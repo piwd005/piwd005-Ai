@@ -310,6 +310,44 @@ class McpAndEngineTests(unittest.TestCase):
             self.assertIn("unbalanced journal entries", db_rep)
             self.assertIn("Multi-Company Leak", db_rep)
 
+    def test_live_local_http_and_cli_entrypoints(self):
+        import subprocess
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"ok": True, "path": self.path}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                return None
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        port = srv.server_port
+        thr = threading.Thread(target=srv.serve_forever, daemon=True)
+        thr.start()
+        try:
+            base_url = f"http://127.0.0.1:{port}"
+            api_res = super_engine.super_api_test(f"{base_url}/health")
+            self.assertIn("RESULT: PASSED", api_res)
+            suite_res = super_engine.super_api_suite(base_url, endpoints="GET:/health,GET:/ready")
+            self.assertIn("VERDICT: PASS", suite_res)
+            slo_res = json.loads(super_engine.super_slo_probe(f"{base_url}/health", requests_count=3, p95_budget_ms=5000))
+            self.assertEqual(slo_res["VERDICT"], "PASS")
+            self.assertEqual(slo_res["errors"], 0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        for cli in ("bin/odoo-dev", "bin/super-dev"):
+            proc = subprocess.run([sys.executable, os.path.join(REPO_ROOT, cli), "doctor"], capture_output=True, text=True, timeout=20)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

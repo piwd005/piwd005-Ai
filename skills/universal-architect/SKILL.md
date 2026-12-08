@@ -10,6 +10,8 @@ description: >-
 
 # Principal Systems Architect Handbook
 
+> **Scope Boundary**: Use this skill for **C4 modeling, DDD, and event-driven / microservice topology**. For **RFC/ADR templates, idempotency, rate limiting, and scaling trade-off matrices**, use `architecture-rfc-and-scaling`.
+
 Architect zero-defect, high-throughput, cloud-native distributed systems and modular architectures across any programming language and technology stack.
 
 ---

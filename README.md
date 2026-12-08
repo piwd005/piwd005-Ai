@@ -33,7 +33,7 @@ Directly imported from senior engineering (`https://github.com/primacyinfotechpv
 - **Client Adapters (`adapters/`)**: Multi-client support for Antigravity (`adapters/antigravity/run.py`), Codex (`adapters/codex/`), and Claude Code (`adapters/claude-code/`), unified via `adapters/install.py`.
 - **Registry & Source Catalog (`registry/`)**: Candidate admission, route mappings (`routes.json`), source indexing (`sources.json`), and locked dependencies (`dependencies.lock.json`).
 - **Comprehensive Documentation & Evidence (`docs/` & `evaluations/`)**: Technical reports including Native Odoo testing, Odoo 20 browser verification, Indian GST & multicurrency settlement, PriERP GST/EDI sandboxes, `docs/SECURITY_NOTES.md`, and `docs/PRINCIPAL_ENGINEERING_LAWS.md`.
-- **Automated Test Suite (`tests/`)**: 44 unit & AppSec tests (41 core + 3 optional live-Odoo QA tests, `66%` plugin coverage) covering catalog QA, all 33 MCP schemas, security boundaries, rule budget enforcement, mocked Playwright/DB/API engines, and installation mechanics:
+- **Automated Test Suite (`tests/`)**: 45 unit & AppSec tests (42 core + 3 optional live-Odoo QA tests, `66%` plugin coverage) covering catalog QA, all 33 MCP schemas, security boundaries, rule budget enforcement, mocked Playwright/DB/API engines, and installation mechanics:
   ```bash
   python3 -m unittest discover -s tests -v
   python3 scripts/build_catalog.py --check
@@ -189,7 +189,7 @@ cd ~/piwd005-Ai
 git pull origin main
 ./install.sh --with-rules --with-mcp-clients
 
-# Verify installation & run 44-test CI & AppSec suite:
+# Verify installation & run 45-test CI & AppSec suite:
 odoo-dev doctor
 super-dev doctor
 python3 -m unittest discover -s tests -v

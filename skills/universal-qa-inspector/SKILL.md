@@ -10,6 +10,8 @@ description: >-
 
 # Lead QA & Visual Verification Inspector Handbook
 
+> **Scope Boundary**: Use this skill for **multi-viewport QA strategy, Core Web Vitals, k6 load testing, and API contract suites** (`super-dev web-audit`). For **writing or debugging Playwright E2E scripts and zero-flake locators**, use `playwright-universal-e2e`; for **Odoo `.docx` UAT**, use `odoo-uat-reporter`.
+
 Guarantee 100% defect-free software across responsive web interfaces, REST/GraphQL APIs, and background processes.
 
 ---
