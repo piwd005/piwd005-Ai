@@ -194,6 +194,27 @@ class TestOrder(models.Model):
             res = super_engine.super_db_check(db_path)
             self.assertIn("orders.user_id", res)
 
+    def test_super_context_ops_audit_and_test_gen(self):
+        """Test super_context, super_ops_audit, and polyglot super_test_gen."""
+        import json
+        ctx = json.loads(super_engine.super_context(repo_root))
+        self.assertIn("entrypoints", ctx)
+        self.assertTrue(len(ctx["entrypoints"]) > 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            df = os.path.join(td, "Dockerfile")
+            with open(df, "w") as f:
+                f.write("FROM python:latest\nCMD ['python']\n")
+            ops = super_engine.super_ops_audit(td)
+            self.assertIn("VERDICT: FAIL", ops)
+            self.assertIn(":latest", ops)
+
+            php_f = os.path.join(td, "OrderService.php")
+            with open(php_f, "w") as f:
+                f.write("<?php\nclass OrderService { public function createOrder() {} }\n")
+            gen = super_engine.super_test_gen(php_f)
+            self.assertIn("public function test_createOrder()", gen)
+
 
 if __name__ == "__main__":
     unittest.main()

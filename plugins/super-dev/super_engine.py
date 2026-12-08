@@ -1105,6 +1105,8 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
     page_errors: List[str] = []
     console_errors: List[str] = []
     http_5xx: List[str] = []
+    broken_assets: List[str] = []
+    a11y_issues: List[str] = []
     any_fail = False
 
     try:
@@ -1115,18 +1117,44 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
                 page = context.new_page()
                 page.on("pageerror", lambda err: page_errors.append(f"[{label}] {err}"))
                 page.on("console", lambda msg: console_errors.append(f"[{label}] {msg.text}") if msg.type == "error" else None)
-                page.on("response", lambda r: http_5xx.append(f"[{label}] {r.status} {r.url}") if r.status >= 500 else None)
 
+                def _on_resp(r, lbl=label):
+                    if r.status >= 500:
+                        http_5xx.append(f"[{lbl}] {r.status} {r.url}")
+                    elif r.status >= 400:
+                        broken_assets.append(f"[{lbl}] {r.status} {r.url}")
+
+                page.on("response", _on_resp)
+
+                t0 = time.time()
                 resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                load_ms = int((time.time() - t0) * 1000)
                 page.wait_for_timeout(wait_ms)
                 overflow = bool(page.evaluate("document.documentElement.scrollWidth > window.innerWidth"))
                 body_h = page.evaluate("document.body ? document.body.scrollHeight : 0")
                 wsod = body_h <= 10
+                if label == "Desktop":
+                    a11y = page.evaluate("""() => {
+                        const imgsNoAlt = Array.from(document.querySelectorAll('img')).filter(i => !i.hasAttribute('alt')).length;
+                        const emptyBtns = Array.from(document.querySelectorAll('button')).filter(b => !(b.innerText || b.getAttribute('aria-label') || b.getAttribute('title') || '').trim()).length;
+                        const hasLang = Boolean(document.documentElement.getAttribute('lang'));
+                        const hasTitle = Boolean((document.title || '').trim());
+                        return {imgsNoAlt, emptyBtns, hasLang, hasTitle};
+                    }""")
+                    if a11y.get("imgsNoAlt"):
+                        a11y_issues.append(f"Images missing alt: {a11y['imgsNoAlt']}")
+                    if a11y.get("emptyBtns"):
+                        a11y_issues.append(f"Buttons missing accessible text/aria-label: {a11y['emptyBtns']}")
+                    if not a11y.get("hasLang"):
+                        a11y_issues.append("Missing <html lang>")
+                    if not a11y.get("hasTitle"):
+                        a11y_issues.append("Missing <title>")
+
                 page.screenshot(path=shot_path, full_page=False)
                 status = "FAIL" if (wsod or overflow or (resp and resp.status >= 500)) else "PASS"
                 if status == "FAIL":
                     any_fail = True
-                rows.append([f"{label} ({w}x{h})", status, f"HTTP={resp.status if resp else '?'} | overflow={overflow} | wsod={wsod}", shot_path])
+                rows.append([f"{label} ({w}x{h})", status, f"HTTP={resp.status if resp else '?'} | {load_ms}ms | overflow={overflow} | wsod={wsod}", shot_path])
                 context.close()
             browser.close()
     except Exception as exc:
@@ -1147,20 +1175,22 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
 
         verdict = "FAIL" if any_fail else "PASS"
         rep = UATDocxReport("Universal Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
-        rep.add_heading("1. Viewport & Runtime Checks")
+        rep.add_heading("1. Viewport, Timing & Overflow Checks")
         rep.add_table(
             ["Viewport", "Status", "Metrics"],
             [[r[0], r[1], r[2]] for r in rows],
             [2.0, 1.0, 4.2],
             status_col=1,
         )
-        rep.add_heading("2. Runtime Errors")
+        rep.add_heading("2. Runtime, Asset & Accessibility (WCAG) Checks")
         rep.add_table(
-            ["Category", "Count", "Sample"],
+            ["Category", "Count", "Details"],
             [
                 ["Uncaught Page Errors", str(len(page_errors)), "; ".join(page_errors[:3]) or "None"],
                 ["Console Errors", str(len(console_errors)), "; ".join(console_errors[:3]) or "None"],
                 ["HTTP 5xx Responses", str(len(http_5xx)), "; ".join(http_5xx[:3]) or "None"],
+                ["Broken 4xx Assets", str(len(broken_assets)), "; ".join(broken_assets[:3]) or "None"],
+                ["WCAG A11y Warnings", str(len(a11y_issues)), "; ".join(a11y_issues) or "None"],
             ],
             [2.0, 0.9, 4.3],
         )
@@ -1170,7 +1200,9 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
         rep.save_and_verify(out_docx)
 
     summary = [f"{r[0]}: {r[1]} ({r[2]})" for r in rows]
-    summary.append(f"page_errors={len(page_errors)} console_errors={len(console_errors)} http_5xx={len(http_5xx)}")
+    summary.append(f"page_errors={len(page_errors)} console_errors={len(console_errors)} http_5xx={len(http_5xx)} broken_4xx={len(broken_assets)} a11y={len(a11y_issues)}")
+    if a11y_issues:
+        summary.append("a11y_details: " + "; ".join(a11y_issues))
     summary.append(f"VERDICT: {'FAIL' if any_fail else 'PASS'}")
     if out_docx:
         summary.append(f"DOCX: {out_docx}")
@@ -1323,6 +1355,137 @@ def super_db_check(target: str) -> str:
         return f"PostgreSQL DB Check: locks={locks} | unindexed_fks={len(unindexed)} {unindexed[:10]}"
     except Exception as exc:
         return f"PostgreSQL connection error: {exc}"
+
+
+def super_context(target_path: str = ".") -> str:
+    """Zero-guesswork codebase cartographer: git state, stack, key entrypoints, and env key names (no secret values)."""
+    root = os.path.abspath(target_path)
+    disc = json.loads(super_discover(root))
+    git_branch = None
+    recent_commits: List[str] = []
+    if shutil.which("git") and os.path.isdir(os.path.join(root, ".git")):
+        git_branch = subprocess.run(["git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip()
+        recent_commits = subprocess.run(["git", "-C", root, "log", "-n", "5", "--oneline"], capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+
+    entrypoints: List[str] = []
+    skip_dirs = {".git", "node_modules", "vendor", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+    key_patterns = ("routes", "controllers", "models", "routers", "services", "pages", "app", "src", "tests")
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+        rel_cur = os.path.relpath(cur, root)
+        for fn in sorted(files):
+            if fn.endswith((".py", ".php", ".ts", ".tsx", ".kt", ".xml")) and (
+                rel_cur == "." or any(k in rel_cur.lower() for k in key_patterns)
+            ):
+                entrypoints.append(fn if rel_cur == "." else f"{rel_cur}/{fn}")
+                if len(entrypoints) >= 60:
+                    break
+        if len(entrypoints) >= 60:
+            break
+
+    env_keys: List[str] = []
+    for ef in (".env.example", ".env"):
+        ep = os.path.join(root, ef)
+        if os.path.isfile(ep):
+            try:
+                for ln in open(ep, "r", encoding="utf-8", errors="replace"):
+                    if "=" in ln and not ln.strip().startswith("#"):
+                        env_keys.append(ln.split("=", 1)[0].strip())
+                break
+            except OSError:
+                pass
+
+    return json.dumps(
+        {
+            **disc,
+            "git_branch": git_branch,
+            "recent_commits": recent_commits,
+            "env_keys": sorted(set(env_keys))[:40],
+            "entrypoints": entrypoints,
+        },
+        indent=2,
+    )
+
+
+def super_ops_audit(target_path: str = ".") -> str:
+    """Audit Dockerfile, docker-compose, and .env tracking for production DevOps/SRE hygiene."""
+    root = os.path.abspath(target_path)
+    findings: List[str] = []
+
+    for df_name in ("Dockerfile", "dockerfile"):
+        df = os.path.join(root, df_name)
+        if os.path.isfile(df):
+            txt = open(df, "r", encoding="utf-8", errors="replace").read()
+            if re.search(r"^\s*FROM\s+\S+:latest\b", txt, re.M):
+                findings.append(f"[MEDIUM] {df_name}: Avoid mutable ':latest' base image tag; pin version.")
+            if not re.search(r"^\s*USER\s+", txt, re.M):
+                findings.append(f"[HIGH] {df_name}: Missing non-root 'USER' instruction (runs as root).")
+            if not re.search(r"^\s*HEALTHCHECK\s+", txt, re.M):
+                findings.append(f"[LOW] {df_name}: Missing 'HEALTHCHECK' instruction.")
+
+    for cf_name in ("docker-compose.yml", "docker-compose.yaml", "compose.yml"):
+        cf = os.path.join(root, cf_name)
+        if os.path.isfile(cf):
+            txt = open(cf, "r", encoding="utf-8", errors="replace").read()
+            if "restart:" not in txt:
+                findings.append(f"[MEDIUM] {cf_name}: No 'restart:' policy configured on services.")
+            if "privileged: true" in txt:
+                findings.append(f"[CRITICAL] {cf_name}: 'privileged: true' container detected.")
+
+    if shutil.which("git") and os.path.isdir(os.path.join(root, ".git")):
+        tracked = subprocess.run(["git", "-C", root, "ls-files", ".env"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if tracked:
+            findings.append("[CRITICAL] .env file is tracked by git! Remove from index and rotate secrets.")
+
+    header = f"🐳 DEVOPS / CONTAINER AUDIT ({os.path.basename(root)})"
+    if findings:
+        return "\n".join([header] + [f" - {f}" for f in findings] + ["VERDICT: FAIL"])
+    return f"{header}\n✅ PASS (no Dockerfile/Compose/.env hygiene issues detected)\nVERDICT: PASS"
+
+
+def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
+    """Generate starter unit test skeletons for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS."""
+    src = os.path.abspath(source_file)
+    if not os.path.isfile(src):
+        return f"Error: Source file not found: {src}"
+
+    ext = os.path.splitext(src)[1].lower()
+    base = os.path.splitext(os.path.basename(src))[0]
+    code = open(src, "r", encoding="utf-8", errors="replace").read()
+
+    if ext == ".py":
+        import ast
+        tree = ast.parse(code)
+        funcs = [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")]
+        out = [f'"""Unit tests for {base}."""', "", "import pytest", "", ""]
+        for fn in funcs or ["example"]:
+            out.extend([f"def test_{fn}_basic():", f"    # TODO: call {fn}(...) with valid and edge-case inputs", "    assert True", ""])
+        dest = output_path or os.path.join(os.path.dirname(src), f"test_{base}.py")
+    elif ext == ".php":
+        methods = re.findall(r"public\s+function\s+([a-zA-Z0-9_]+)\s*\(", code)
+        out = ["<?php", "", "namespace Tests\\Unit;", "", "use Tests\\TestCase;", "", f"class {base}Test extends TestCase", "{"]
+        for m in [x for x in methods if not x.startswith("__")] or ["basicBehavior"]:
+            out.extend([f"    public function test_{m}(): void", "    {", f"        // TODO: verify {base}::{m}()", "        $this->assertTrue(true);", "    }", ""])
+        out.append("}")
+        dest = output_path or os.path.join(os.path.dirname(src), f"{base}Test.php")
+    elif ext in (".ts", ".tsx", ".js", ".jsx"):
+        fns = re.findall(r"export\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)", code)
+        out = ["import { describe, it, expect } from 'vitest';", "", f"describe('{base}', () => {{"]
+        for fn in fns or ["behavior"]:
+            out.extend([f"  it('handles {fn}', () => {{", "    expect(true).toBe(true);", "  });"])
+        out.append("});")
+        dest = output_path or os.path.join(os.path.dirname(src), f"{base}.test{ext}")
+    else:
+        return f"Unsupported file extension for test-gen: {ext}"
+
+    content = "\n".join(out) + "\n"
+    if output_path:
+        os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write(content)
+        return f"✓ Generated starter test suite at: {dest}\n\n{content}"
+    return content
+
 
 
 

@@ -102,7 +102,20 @@ def main():
     p_db = subparsers.add_parser("db-check", help="Check SQLite file or PostgreSQL DSN for unindexed foreign keys and lock contention")
     p_db.add_argument("target", help="SQLite file path or PostgreSQL DSN")
 
-    # 13. odoo (Delegates to bin/odoo-dev)
+    # 13. context
+    p_ctx = subparsers.add_parser("context", help="Zero-guesswork polyglot codebase map (git state, stacks, entrypoints, env keys)")
+    p_ctx.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+
+    # 14. ops-audit
+    p_ops = subparsers.add_parser("ops-audit", help="Audit Dockerfile, docker-compose, and .env tracking for DevOps/SRE hygiene")
+    p_ops.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+
+    # 15. test-gen
+    p_tg = subparsers.add_parser("test-gen", help="Generate starter unit tests for Python, PHP, or TypeScript/JS files")
+    p_tg.add_argument("file", help="Source file path (.py, .php, .ts, .tsx, .js)")
+    p_tg.add_argument("--output", default=None, help="Optional test output file path")
+
+    # 16. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
@@ -147,6 +160,15 @@ def main():
             sys.exit(1)
     elif args.command == "db-check":
         print(super_engine.super_db_check(args.target))
+    elif args.command == "context":
+        print(super_engine.super_context(os.path.abspath(args.path)))
+    elif args.command == "ops-audit":
+        out = super_engine.super_ops_audit(os.path.abspath(args.path))
+        print(out)
+        if "VERDICT: FAIL" in out:
+            sys.exit(1)
+    elif args.command == "test-gen":
+        print(super_engine.super_test_gen(os.path.abspath(args.file), os.path.abspath(args.output) if args.output else None))
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):
