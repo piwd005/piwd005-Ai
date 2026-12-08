@@ -1,4 +1,4 @@
-"""Turnkey Odoo UAT runner: static audit + 100% menus + form probes + traceback root-cause + mobile + .docx."""
+"""Turnkey Odoo UAT runner: static audit + menus + form/save probes + server log tail + mobile/tablet + .docx."""
 
 import argparse
 import os
@@ -64,6 +64,33 @@ def build_menu_paths(menus: list[dict]) -> tuple[str | None, list[tuple[str, str
     return app_name, targets
 
 
+def try_fill_required_fields(page) -> None:
+    """Best-effort non-destructive fill for visible required inputs during --test-save."""
+    req_inputs = page.locator(".o_required_modifier input:not([type='hidden'])")
+    count = min(req_inputs.count(), 5)
+    for i in range(count):
+        inp = req_inputs.nth(i)
+        try:
+            if not inp.is_visible() or not inp.is_editable():
+                continue
+            val = inp.input_value()
+            if val:
+                continue
+            cls = inp.get_attribute("class") or ""
+            if "o-autocomplete--input" in cls:
+                inp.click()
+                page.wait_for_timeout(450)
+                opt = page.locator(".o-autocomplete--dropdown-item").first
+                if opt.count() > 0 and opt.is_visible():
+                    opt.click()
+                    page.wait_for_timeout(250)
+            else:
+                inp.fill("UAT Probe")
+                page.wait_for_timeout(150)
+        except Exception:
+            continue
+
+
 def run_uat(
     module_path: str,
     url: str | None = None,
@@ -73,11 +100,16 @@ def run_uat(
     app_name: str | None = None,
     out_docx: str | None = None,
     work_dir: str | None = None,
+    test_save: bool = False,
+    odoo_log: str | None = None,
 ) -> int:
     info = discover_module(module_path)
     ws = info["workspace"]
     target_url = (url or ws.get("url") or "http://localhost:8069").rstrip("/")
     target_db = db or ws.get("db_name") or ""
+    log_path_str = odoo_log or ws.get("logfile")
+    log_offset = os.path.getsize(log_path_str) if log_path_str and os.path.isfile(log_path_str) else None
+
     detected_app, menu_targets = build_menu_paths(info["menus"])
     target_app = app_name or detected_app or info["module"]
 
@@ -117,6 +149,7 @@ def run_uat(
                 defects.append(["P0", f"Open App ({target_app})", str(exc)[:220]])
 
             probed_forms = 0
+            first_menu_url = None
             for idx, (parent_lbl, child_lbl) in enumerate(menu_targets, start=1):
                 label = f"{parent_lbl} > {child_lbl}" if child_lbl else parent_lbl
                 fname = f"menu_{idx:02d}_{slugify(label)}.png"
@@ -128,11 +161,13 @@ def run_uat(
                     err = sess.check_ui_errors(label, fname)
                     sess.shot(fname)
                     sess.log("menus", label, "FAIL" if err else "PASS", err or f"Loaded cleanly ({page.url})", fname)
+                    if not first_menu_url and not err:
+                        first_menu_url = page.url
                     if err:
                         defects.append(["P1", label, extract_root_cause(err)])
                         continue
 
-                    # Non-destructive Form New probe on up to 5 list/kanban views
+                    # Non-destructive Form New probe (plus optional --test-save) on up to 5 views
                     new_btn = page.locator("button.o_list_button_add, button.o-kanban-button-new").first
                     if probed_forms < 5 and new_btn.count() > 0 and new_btn.is_visible():
                         probed_forms += 1
@@ -140,10 +175,16 @@ def run_uat(
                         new_btn.click()
                         page.wait_for_timeout(900)
                         f_err = sess.check_ui_errors(f"Form Open ({label})", p_shot)
+                        if not f_err and test_save:
+                            try_fill_required_fields(page)
+                            s_err = sess.save_form()
+                            if s_err:
+                                f_err = s_err
                         sess.shot(p_shot)
-                        sess.log("workflows", f"Form Open ({label})", "FAIL" if f_err else "PASS", f_err or "Form opened cleanly", p_shot)
+                        step_title = f"Form {'Save' if test_save else 'Open'} ({label})"
+                        sess.log("workflows", step_title, "FAIL" if f_err else "PASS", f_err or "Form operated cleanly", p_shot)
                         if f_err:
-                            defects.append(["P1", f"Form Open ({label})", extract_root_cause(f_err)])
+                            defects.append(["P1", step_title, extract_root_cause(f_err)])
                         disc = page.locator("button.o_form_button_cancel").first
                         if disc.count() > 0 and disc.is_visible():
                             disc.click()
@@ -156,17 +197,47 @@ def run_uat(
             for ua in info["unexposed_actions"]:
                 sess.log("menus", f"Unexposed Action: {ua['name'] or ua['id']}", "INFO", f"Defined in {ua['file']} without <menuitem>")
 
-            # Mobile 390x844 check
-            page.set_viewport_size({"width": 390, "height": 844})
-            page.wait_for_timeout(800)
-            m_err = sess.check_ui_errors("Mobile 390x844", "99_mobile_390x844.png")
-            overflow = sess.check_mobile_overflow()
-            sess.shot("99_mobile_390x844.png")
-            m_status = "FAIL" if (m_err or overflow) else "PASS"
-            m_detail = m_err or f"horizontal_overflow={overflow}"
-            sess.log("mobile", f"{target_app} Mobile (390x844)", m_status, m_detail, "99_mobile_390x844.png")
-            if m_status == "FAIL":
-                defects.append(["P1", f"Mobile 390x844 ({target_app})", m_detail])
+            # Multi-viewport responsive checks: Mobile (390x844) + Tablet (768x1024)
+            for vp_name, w, h, sname in [
+                ("Mobile 390x844 (Current View)", 390, 844, "98_mobile_current_390x844.png"),
+                ("Tablet 768x1024 (Current View)", 768, 1024, "99_tablet_current_768x1024.png"),
+            ]:
+                page.set_viewport_size({"width": w, "height": h})
+                page.wait_for_timeout(700)
+                v_err = sess.check_ui_errors(vp_name, sname)
+                overflow = sess.check_mobile_overflow()
+                sess.shot(sname)
+                v_status = "FAIL" if (v_err or overflow) else "PASS"
+                v_detail = v_err or f"horizontal_overflow={overflow}"
+                sess.log("mobile", vp_name, v_status, v_detail, sname)
+                if v_status == "FAIL":
+                    defects.append(["P1", vp_name, v_detail])
+
+            if first_menu_url:
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(first_menu_url, wait_until="domcontentloaded")
+                page.wait_for_timeout(1000)
+                fm_err = sess.check_ui_errors("Mobile 390x844 (Primary Menu)", "97_mobile_primary_390x844.png")
+                fm_ov = sess.check_mobile_overflow()
+                sess.shot("97_mobile_primary_390x844.png")
+                fm_status = "FAIL" if (fm_err or fm_ov) else "PASS"
+                sess.log("mobile", "Mobile 390x844 (Primary Menu)", fm_status, fm_err or f"horizontal_overflow={fm_ov}", "97_mobile_primary_390x844.png")
+
+        # Tail new Odoo server log errors generated during UAT
+        if log_path_str and log_offset is not None and os.path.isfile(log_path_str):
+            try:
+                with open(log_path_str, "r", encoding="utf-8", errors="replace") as lf:
+                    lf.seek(log_offset)
+                    new_lines = lf.read().splitlines()
+                err_lines = [ln for ln in new_lines if " ERROR " in ln or " CRITICAL " in ln or "Traceback" in ln]
+                if err_lines:
+                    snippet = " | ".join(err_lines[:6])[:450]
+                    sess.log("workflows", "Server Log Inspection", "FAIL", f"{len(err_lines)} error/traceback lines: {snippet}")
+                    defects.append(["P0", "Odoo Server Log", snippet])
+                else:
+                    sess.log("workflows", "Server Log Inspection", "PASS", f"0 ERROR/CRITICAL lines in {log_path_str}")
+            except OSError:
+                pass
 
         sess.write_results()
         browser.close()
@@ -188,7 +259,7 @@ def run_uat(
             ["Static Pre-Upgrade Audit", f"{static_status} — {static_summary[:140]}"],
             ["Menus Checked", str(len(sess.results["menus"]))],
             ["Workflows & Forms Checked", str(len(sess.results["workflows"]))],
-            ["Mobile Checks (390x844)", str(len(sess.results["mobile"]))],
+            ["Mobile & Tablet Checks", str(len(sess.results["mobile"]))],
             ["Console / Page Errors", f"{len(sess.results['console_errors'])} / {len(sess.results['page_errors'])}"],
             ["Overall Verdict", verdict],
         ],
@@ -203,7 +274,7 @@ def run_uat(
         status_col=1,
     )
 
-    rep.add_heading("3. Workflow, Form Probe & Mobile Checks")
+    rep.add_heading("3. Workflow, Form Probe & Responsive Checks")
     wf_rows = [[w["name"], w["status"], w["detail"]] for w in sess.results["workflows"] + sess.results["mobile"]]
     rep.add_table(["Check", "Status", "Observed Detail"], wf_rows, [2.4, 1.0, 3.8], status_col=1)
 
@@ -239,5 +310,20 @@ if __name__ == "__main__":
     parser.add_argument("--app", default=None, help="App switcher name override")
     parser.add_argument("--out", default=None, help="Output .docx path")
     parser.add_argument("--work-dir", default=None, help="Scratch directory for shots and JSON")
+    parser.add_argument("--test-save", action="store_true", help="Attempt filling visible required fields and saving forms")
+    parser.add_argument("--odoo-log", default=None, help="Optional Odoo server logfile path to tail for errors")
     args = parser.parse_args()
-    sys.exit(run_uat(args.module_path, args.url, args.db, args.login, args.password, args.app, args.out, args.work_dir))
+    sys.exit(
+        run_uat(
+            args.module_path,
+            args.url,
+            args.db,
+            args.login,
+            args.password,
+            args.app,
+            args.out,
+            args.work_dir,
+            args.test_save,
+            args.odoo_log,
+        )
+    )

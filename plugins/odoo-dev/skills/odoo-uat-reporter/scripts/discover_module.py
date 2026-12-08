@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def find_workspace_config(start_path: Path) -> dict:
-    config = {"conf_files": [], "db_name": None, "http_port": None, "url": None}
+    config = {"conf_files": [], "db_name": None, "http_port": None, "url": None, "logfile": None}
     search_roots = [start_path, start_path.parent, start_path.parent.parent]
     seen = set()
     for root in search_roots:
@@ -33,6 +33,10 @@ def find_workspace_config(start_path: Path) -> dict:
                     if m:
                         config["http_port"] = int(m.group(1))
                         config["url"] = f"http://localhost:{config['http_port']}"
+                if config["logfile"] is None:
+                    m = re.search(r"^\s*logfile\s*=\s*([^\s#]+)", txt, re.M)
+                    if m and m.group(1) not in ("False", "false", "None"):
+                        config["logfile"] = m.group(1).strip("'\"")
     return config
 
 
