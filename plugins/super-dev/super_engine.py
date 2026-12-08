@@ -1388,9 +1388,10 @@ def super_context(target_path: str = ".") -> str:
         ep = os.path.join(root, ef)
         if os.path.isfile(ep):
             try:
-                for ln in open(ep, "r", encoding="utf-8", errors="replace"):
-                    if "=" in ln and not ln.strip().startswith("#"):
-                        env_keys.append(ln.split("=", 1)[0].strip())
+                with open(ep, "r", encoding="utf-8", errors="replace") as f:
+                    for ln in f:
+                        if "=" in ln and not ln.strip().startswith("#"):
+                            env_keys.append(ln.split("=", 1)[0].strip())
                 break
             except OSError:
                 pass
@@ -1415,7 +1416,8 @@ def super_ops_audit(target_path: str = ".") -> str:
     for df_name in ("Dockerfile", "dockerfile"):
         df = os.path.join(root, df_name)
         if os.path.isfile(df):
-            txt = open(df, "r", encoding="utf-8", errors="replace").read()
+            with open(df, "r", encoding="utf-8", errors="replace") as f:
+                txt = f.read()
             if re.search(r"^\s*FROM\s+\S+:latest\b", txt, re.M):
                 findings.append(f"[MEDIUM] {df_name}: Avoid mutable ':latest' base image tag; pin version.")
             if not re.search(r"^\s*USER\s+", txt, re.M):
@@ -1426,7 +1428,8 @@ def super_ops_audit(target_path: str = ".") -> str:
     for cf_name in ("docker-compose.yml", "docker-compose.yaml", "compose.yml"):
         cf = os.path.join(root, cf_name)
         if os.path.isfile(cf):
-            txt = open(cf, "r", encoding="utf-8", errors="replace").read()
+            with open(cf, "r", encoding="utf-8", errors="replace") as f:
+                txt = f.read()
             if "restart:" not in txt:
                 findings.append(f"[MEDIUM] {cf_name}: No 'restart:' policy configured on services.")
             if "privileged: true" in txt:
@@ -1451,7 +1454,8 @@ def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
 
     ext = os.path.splitext(src)[1].lower()
     base = os.path.splitext(os.path.basename(src))[0]
-    code = open(src, "r", encoding="utf-8", errors="replace").read()
+    with open(src, "r", encoding="utf-8", errors="replace") as f:
+        code = f.read()
 
     if ext == ".py":
         import ast
