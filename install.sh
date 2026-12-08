@@ -152,20 +152,27 @@ if [ -d "$SCRIPT_DIR/mcp-schemas" ]; then
 fi
 echo "✓ MCP tool schemas ready."
 
-# 9. Install Global Directives & Rules
+# 9. Install Global Directives & Rules (Antigravity / Gemini + Codex + Claude Code)
 echo "📜 Step 8: Installing Global AI Directives & Rules..."
 cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
 cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
 mkdir -p "$HOME/.gemini/config/plugins/odoo-dev/rules"
 cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
 
-echo "✓ Global rules and directives installed."
+# Multi-client parity: Codex (~/.codex + ~/.agents/skills) and Claude Code (~/.claude)
+mkdir -p "$HOME/.agents/skills" "$HOME/.codex" "$HOME/.claude/skills"
+cp -r "$SCRIPT_DIR/skills/"* "$HOME/.agents/skills/"
+cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.codex/AGENTS.md"
+cp -r "$SCRIPT_DIR/skills/"* "$HOME/.claude/skills/"
+cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+
+echo "✓ Global rules and directives installed across Antigravity, Codex, and Claude Code."
 
 echo ""
 echo "=========================================================="
 echo "🎉 SUCCESS: Private-Ai Suite is completely installed!"
 echo "=========================================================="
 echo "To verify:"
-echo "  odoo-dev --help"
+echo "  odoo-dev doctor && super-dev doctor"
 echo ""
-echo "Restart your Antigravity / AI assistant session to activate all skills globally."
+echo "Restart your AI assistant session to activate all skills globally."

@@ -215,6 +215,43 @@ class TestOrder(models.Model):
             gen = super_engine.super_test_gen(php_f)
             self.assertIn("public function test_createOrder()", gen)
 
+    def test_repo_hygiene_rules_skills_agents_and_schemas(self):
+        """Enforce zero rule drift, valid skill/agent frontmatter, and valid MCP JSON schemas."""
+        import json
+        root_agents = os.path.join(repo_root, "AGENTS.md")
+        plugin_agents = os.path.join(repo_root, "plugins", "odoo-dev", "rules", "AGENTS.md")
+        with open(root_agents, "r", encoding="utf-8") as f1, open(plugin_agents, "r", encoding="utf-8") as f2:
+            self.assertEqual(f1.read(), f2.read(), "plugins/odoo-dev/rules/AGENTS.md drifted from AGENTS.md")
+
+        skills_dir = os.path.join(repo_root, "skills")
+        for entry in os.listdir(skills_dir):
+            full = os.path.join(skills_dir, entry)
+            if not os.path.isdir(full):
+                continue
+            skill_md = os.path.join(full, "SKILL.md")
+            self.assertTrue(os.path.isfile(skill_md), f"Missing SKILL.md in skills/{entry}")
+            with open(skill_md, "r", encoding="utf-8") as sf:
+                head = sf.read(600)
+            self.assertIn("name:", head, f"Missing 'name:' frontmatter in skills/{entry}/SKILL.md")
+            self.assertIn("description:", head, f"Missing 'description:' frontmatter in skills/{entry}/SKILL.md")
+
+        for ag_dir in (
+            os.path.join(repo_root, "plugins", "odoo-dev", "agents"),
+            os.path.join(repo_root, "plugins", "super-dev", "agents"),
+        ):
+            for fn in os.listdir(ag_dir):
+                if fn.endswith(".md"):
+                    with open(os.path.join(ag_dir, fn), "r", encoding="utf-8") as af:
+                        head = af.read(400)
+                    self.assertIn("name:", head, f"Missing 'name:' in {fn}")
+                    self.assertIn("description:", head, f"Missing 'description:' in {fn}")
+
+        schema_dir = os.path.join(repo_root, "mcp-schemas")
+        for fn in os.listdir(schema_dir):
+            if fn.endswith(".json"):
+                with open(os.path.join(schema_dir, fn), "r", encoding="utf-8") as jf:
+                    json.load(jf)
+
 
 if __name__ == "__main__":
     unittest.main()

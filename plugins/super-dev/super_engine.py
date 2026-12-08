@@ -1062,7 +1062,26 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
         else:
             lines.append(f"\n[3] Python Compile Check: PASS ({len(py_files[:50])} files)")
 
-    # 4. Optional native test / typecheck runner
+    # 4. Optional native linters when installed on host (graceful skip if absent)
+    linter_notes: List[str] = []
+    if py_files and shutil.which("ruff"):
+        rf = subprocess.run(["ruff", "check", "--select", "E9,F", root], capture_output=True, text=True, timeout=30)
+        if rf.returncode != 0:
+            failed = True
+            linter_notes.append("ruff: FAIL -> " + " | ".join(rf.stdout.strip().splitlines()[:3]))
+        else:
+            linter_notes.append("ruff: PASS")
+    if php_files and os.path.isfile(os.path.join(root, "vendor", "bin", "phpstan")):
+        ps = subprocess.run([os.path.join(root, "vendor", "bin", "phpstan"), "analyse", "--no-progress"], cwd=root, capture_output=True, text=True, timeout=60)
+        if ps.returncode != 0:
+            failed = True
+            linter_notes.append("phpstan: FAIL -> " + " | ".join(ps.stdout.strip().splitlines()[-3:]))
+        else:
+            linter_notes.append("phpstan: PASS")
+    if linter_notes:
+        lines.append("\n[4] Native Linters:\n - " + "\n - ".join(linter_notes))
+
+    # 5. Optional native test / typecheck runner
     if run_tests:
         test_cmds = []
         if os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
@@ -1081,10 +1100,10 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
                 if tr.returncode != 0:
                     failed = True
                 tail = (tr.stdout + "\n" + tr.stderr).strip().splitlines()[-6:]
-                lines.append(f"\n[4] Native Test ({' '.join(cmd)}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
+                lines.append(f"\n[5] Native Test ({' '.join(cmd)}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
             except Exception as exc:
                 failed = True
-                lines.append(f"\n[4] Native Test ({' '.join(cmd)}): ERROR ({exc})")
+                lines.append(f"\n[5] Native Test ({' '.join(cmd)}): ERROR ({exc})")
 
     lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
     lines.append("==================================================")
@@ -1315,13 +1334,13 @@ def super_db_check(target: str) -> str:
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
         missing = []
         for tbl in tables:
-            fks = conn.execute(f'PRAGMA foreign_key_list("{tbl}")').fetchall()
+            fks = conn.execute("SELECT * FROM pragma_foreign_key_list(?)", (tbl,)).fetchall()
             if not fks:
                 continue
-            idxs = conn.execute(f'PRAGMA index_list("{tbl}")').fetchall()
+            idxs = conn.execute("SELECT * FROM pragma_index_list(?)", (tbl,)).fetchall()
             idx_cols = set()
             for idx in idxs:
-                for ic in conn.execute(f'PRAGMA index_info("{idx[1]}")').fetchall():
+                for ic in conn.execute("SELECT * FROM pragma_index_info(?)", (idx[1],)).fetchall():
                     idx_cols.add(ic[2])
             for fk in fks:
                 if fk[3] not in idx_cols:
