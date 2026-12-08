@@ -122,65 +122,86 @@ Installed to `~/.local/bin/odoo-dev` for direct terminal execution:
 # 1. Workstation Self-Diagnostic Health Check
 odoo-dev doctor
 
-# 2. Module Technical Documentation Generator (README with Mermaid)
-odoo-dev docgen /path/to/addon
+# 2. Zero-Guesswork Module Discovery & Turnkey UAT (.docx + Screenshots + Mobile)
+odoo-dev uat-discover /path/to/addon
+odoo-dev uat-run /path/to/addon --test-save --out /path/to/UAT_Report.docx
+odoo-dev uat-verify /path/to/uat_results.json /path/to/UAT_Report.docx
 
-# 3. Pre-Upgrade Safety Gate (Stage 1 Audit)
+# 3. Combined Static Audit & Pre-Upgrade Safety Gate
+odoo-dev full-audit /path/to/addon --target-version 20.0
 odoo-dev pre-upgrade /path/to/addon
 
-# 4. Architectural Blueprint Generator
-odoo-dev blueprint custom.maintenance
+# 4. Module Technical Documentation & TransactionCase Test Generation
+odoo-dev docgen /path/to/addon
+odoo-dev test-gen /path/to/addon/models/my_model.py
 
-# 5. Headless Chromium Full-Page Screenshot & Crash Detector
+# 5. Architectural Blueprint & Headless Page Screenshot
+odoo-dev blueprint custom.maintenance
 odoo-dev screenshot --url http://localhost:8069 --login admin --password admin --action-url "/odoo/action-123"
 
-# 6. PostgreSQL Database Health & Multi-Company Auditor
+# 6. Database, AST File, Ghost Folder & Lint Auditors
 odoo-dev db-audit <dbname> --user odoo --host localhost
-
-# 7. AST & File Security Auditor
 odoo-dev file-audit /path/to/file.py
-
-# 8. Ghost File & Cascade Import Auditor
 odoo-dev folder-audit /path/to/addons
-
-# 9. Production Addon Scaffolder
-odoo-dev scaffold custom_module --version 19.0 --model custom.module
-
-# 10. Linting & Manifest / XML Validation
 odoo-dev lint /path/to/addon
 odoo-dev validate-manifest /path/to/addon
 odoo-dev validate-xml /path/to/addon/views
+
+# 7. Production Addon Scaffolder
+odoo-dev scaffold custom_module --version 19.0 --model custom.module
 ```
 
 ---
 
-## 🔄 Development, Syncing & Brain Evolution
+### 6. Universal Polyglot CLI (`bin/super-dev`)
+Installed to `~/.local/bin/super-dev` for **every stack** (Laravel, CodeIgniter, Python/FastAPI, React/Next.js, Android/Kotlin, Docker, PostgreSQL/SQLite):
+```bash
+# 1. Instant Codebase Cartographer & Stack Discovery (Zero-Guesswork Context)
+super-dev context /path/to/project
+super-dev discover /path/to/project
 
-### 1. 1-Click Upstream Synchronization with Senior's Kit
-To sync the latest playbooks and canonical updates from `Primacy-AI-Engineering-Kit` while strictly preserving all your custom skills and tools:
+# 2. One-Shot Polyglot SAST + Syntax + Native Test Runner
+super-dev verify /path/to/project --run-tests
+super-dev sec /path/to/project
+
+# 3. Multi-Viewport Playwright QA + Timing + 4xx/5xx + WCAG A11y + .docx Report
+super-dev web-audit http://localhost:3000 --out /path/to/Web_QA_Report.docx
+
+# 4. Pre-Review Git Diff, API Suite, Database & Docker/Ops Auditors
+super-dev git-audit /path/to/repo
+super-dev api-suite http://localhost:8000 --endpoints GET:/health,GET:/api/items
+super-dev db-check /path/to/app.db   # or postgresql://user:pass@host/db
+super-dev ops-audit /path/to/project
+
+# 5. Polyglot Starter Test Generator & PHP/Architecture Scaffolding
+super-dev test-gen /path/to/OrderService.php
+super-dev php scaffold laravel action CreateOrder
+super-dev blueprint OrderService --type fullstack --stack "FastAPI + React + PostgreSQL"
+```
+
+---
+
+## 🔄 Development, Syncing & Multi-Workstation Setup
+
+### 1. Low / Medium / High Model Parity Design
+- **[Section 0 Checklist (`AGENTS.md`)](AGENTS.md):** Front-loads all non-negotiable gates at the very top of `AGENTS.md` so even tighter context budgets (`Low` / `Medium`) never miss UAT, pre-upgrade, mobile, or Git safety laws.
+- **Deterministic CLI Engines:** Heavy discovery, Playwright error trapping, static audits, `.docx` building, and pass/fail gates run in Python (`odoo-dev` & `super-dev`), keeping every model tier consistent and cost-efficient.
+
+### 2. Sync Any Workstation (Office PC / Home PC)
+```bash
+cd ~/piwd005-Ai
+git pull origin main
+./install.sh
+
+# Verify installation & run 32-test CI suite:
+odoo-dev doctor
+super-dev doctor
+python3 -m unittest discover -s tests -v
+python3 scripts/build_catalog.py --check
+```
+
+### 3. Upstream Sync (`Primacy-AI-Engineering-Kit`)
 ```bash
 bash scripts/sync_upstream.sh
 ```
 
-### 2. Continuous Brain & Repository Evolution Mandate
-Every conversation and solved issue on this workstation follows a strict self-improvement cycle:
-1. **Extract Intelligence**: Distill novel framework quirks, bug fixes, or patterns.
-2. **Update Core Brain**: Permanently save into `AGENTS.md` and `GEMINI.md`.
-3. **Sync Repository**: Commit and push directly to `piwd005-Ai`.
-4. **Package Portable Bundle**: Re-generate `~/odoo_antigravity_sync.tar.gz`.
-
-```bash
-# On your development PC:
-cd ~/piwd005-Ai
-git pull
-./install.sh
-
-# Run test suite:
-python3 -m unittest discover -s tests -v
-python3 scripts/build_catalog.py --check
-
-# Push improvements:
-git add .
-git commit -m "feat: sync primacy engineering kit and latest workstation capabilities"
-git push origin main
-```
