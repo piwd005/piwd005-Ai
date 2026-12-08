@@ -1,6 +1,6 @@
 {
   "name": "odoo_pre_upgrade_audit",
-  "description": "Run the complete Pre-Upgrade Safety Gate (Stage 1) on an Odoo module.\n    \n    Audits manifest integrity, XML well-formedness and verified XPaths, directory ghost files,\n    Python cascade imports, AST security risks, N+1 query patterns, and pylint compliance.\n\n    Args:\n        path: Absolute path to the addon module folder.\n\n    Returns:\n        Structured Pre-Upgrade Safety Gate Report with PASS or BLOCKED verdict.\n    ",
+  "description": "Run the complete Pre-Upgrade Safety Gate (Stage 1) on an Odoo module.\n\nAudits manifest integrity, XML well-formedness and verified XPaths, directory ghost files,\nPython cascade imports, AST security risks, N+1 query patterns, and pylint compliance.\n\nArgs:\n    path: Absolute path to the addon module folder.\n\nReturns:\n    Structured Pre-Upgrade Safety Gate Report with PASS or BLOCKED verdict.",
   "parameters": {
     "properties": {
       "path": {

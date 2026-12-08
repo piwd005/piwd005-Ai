@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import importlib.util
+import inspect
 import json
 from pathlib import Path
 
@@ -27,7 +28,7 @@ async def collect_schemas(root: Path = ROOT) -> dict[str, str]:
         for tool in tools:
             payload = {
                 "name": tool.name,
-                "description": tool.description,
+                "description": inspect.cleandoc(tool.description or ""),
                 "parameters": tool.input_schema,
             }
             schemas[f"{tool.name}.json"] = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"

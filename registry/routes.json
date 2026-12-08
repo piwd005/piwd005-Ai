@@ -88,7 +88,7 @@
     "intent": "Prepare approved PiCloud or existing pipeline releases",
     "required_context": "Verified interface, target, revision, approval, database/filestore backups",
     "playbook": "references/release.md",
-    "example": "Prepare a PriERP release review"
+    "example": "Prepare a Enterprise ERP release review"
   },
   {
     "id": "project-delivery",
@@ -165,6 +165,6 @@
     "intent": "Compare licensed AI products with original Primacy development",
     "required_context": "Approved functional requirements, exact product and license sources",
     "playbook": "references/agent-product-evaluation.md",
-    "example": "Evaluate agents inside PriERP"
+    "example": "Evaluate agents inside Enterprise ERP"
   }
 ]

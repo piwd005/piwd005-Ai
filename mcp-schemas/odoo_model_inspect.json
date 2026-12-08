@@ -1,6 +1,6 @@
 {
   "name": "odoo_model_inspect",
-  "description": "Query live field definitions and metadata for an Odoo model on an approved instance (prefer ODOO_UAT_USER/ODOO_UAT_PASSWORD env vars).",
+  "description": "Query live field definitions for an Odoo model on an approved instance (authenticates via ODOO_UAT_USER/ODOO_UAT_PASSWORD env vars).",
   "parameters": {
     "properties": {
       "model_name": {
@@ -20,30 +20,6 @@
         "default": 8069,
         "title": "Port",
         "type": "integer"
-      },
-      "user": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "title": "User"
-      },
-      "password": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "title": "Password"
       }
     },
     "required": [

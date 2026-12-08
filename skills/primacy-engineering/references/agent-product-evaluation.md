@@ -4,7 +4,7 @@ Compare licensed AI products with original Primacy development.
 
 ## Trigger and boundary
 
-Use for requests such as “Evaluate agents inside PriERP”. Select another route for unrelated work. This route supplies procedures and grants no runtime permissions.
+Use for requests such as “Evaluate agents inside Enterprise ERP”. Select another route for unrelated work. This route supplies procedures and grants no runtime permissions.
 
 ## Required context
 

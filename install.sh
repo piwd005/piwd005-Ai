@@ -111,17 +111,19 @@ fi
 echo "📂 Step 4: Installing Global Skills (backing up existing targets if present)..."
 if [ "$DRY_RUN" -eq 0 ]; then
     for skill_dir in "$SCRIPT_DIR/skills/"*; do
+        [ -d "$skill_dir" ] || continue
         sname="$(basename "$skill_dir")"
         backup_if_exists "$HOME/.gemini/config/skills/$sname"
         backup_if_exists "$HOME/.agents/skills/$sname"
         backup_if_exists "$HOME/.claude/skills/$sname"
+        cp -r "$skill_dir" "$HOME/.gemini/config/skills/"
+        cp -r "$skill_dir" "$HOME/.agents/skills/"
+        cp -r "$skill_dir" "$HOME/.claude/skills/"
     done
-    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.gemini/config/skills/"
-    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.agents/skills/"
-    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.claude/skills/"
     echo "✓ Skills installed in ~/.gemini/config/skills/, ~/.agents/skills/, and ~/.claude/skills/"
 else
-    echo "[DRY-RUN] Would back up and sync $(ls -1 "$SCRIPT_DIR/skills" | wc -l) skills to ~/.gemini, ~/.agents, and ~/.claude"
+    skill_count=$(find "$SCRIPT_DIR/skills" -maxdepth 1 -mindepth 1 -type d | wc -l)
+    echo "[DRY-RUN] Would back up and sync $skill_count skills to ~/.gemini, ~/.agents, and ~/.claude"
 fi
 
 # 6. Copy Plugins (odoo-dev and super-dev)
@@ -266,7 +268,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
     mkdir -p "$HOME/.gemini/config/plugins/odoo-dev/rules"
     cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
 
-    # Write portable Claude Code & Codex MCP config snippets (non-destructive to existing auth/settings)
+    # Write portable Codex MCP config snippet (non-destructive; Claude Code uses ~/.claude.json via --with-mcp-clients)
     "$VENV_PY" -c "
 import json, os, sys, tempfile
 
@@ -274,23 +276,10 @@ py_exec = sys.executable
 odoo_srv = os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py')
 super_srv = os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py')
 
-claude_mcp = os.path.expanduser('~/.claude/mcp_config.json')
-os.makedirs(os.path.dirname(claude_mcp), exist_ok=True)
-payload = json.dumps({
-    'mcpServers': {
-        'odoo-dev': {'command': py_exec, 'args': [odoo_srv]},
-        'super-dev': {'command': py_exec, 'args': [super_srv]},
-    }
-}, indent=2) + '\n'
-fd, tmp = tempfile.mkstemp(prefix='.claude_mcp_', dir=os.path.dirname(claude_mcp))
-with os.fdopen(fd, 'w', encoding='utf-8') as f:
-    f.write(payload)
-os.replace(tmp, claude_mcp)
-
 codex_mcp = os.path.expanduser('~/.codex/mcp_servers.piwd005.toml')
 os.makedirs(os.path.dirname(codex_mcp), exist_ok=True)
 toml_body = (
-    '# Copy or include these tables in ~/.codex/config.toml to enable piwd005-Ai MCP tools in Codex\n'
+    '# Copy or include these tables in ~/.codex/config.toml (or pass --with-mcp-clients) to enable piwd005-Ai MCP tools in Codex\n'
     '[mcp_servers.odoo-dev]\n'
     f'command = {json.dumps(py_exec)}\n'
     f'args = [{json.dumps(odoo_srv)}]\n\n'
@@ -303,7 +292,7 @@ with os.fdopen(fd2, 'w', encoding='utf-8') as f:
     f.write(toml_body)
 os.replace(tmp2, codex_mcp)
 "
-    echo "✓ Installed deep laws doc + Claude (~/.claude/mcp_config.json) & Codex (~/.codex/mcp_servers.piwd005.toml) MCP templates."
+    echo "✓ Installed deep laws doc + Codex MCP snippet (~/.codex/mcp_servers.piwd005.toml)."
 
     if [ "$WITH_MCP_CLIENTS" -eq 1 ]; then
         backup_if_exists "$HOME/.claude.json"

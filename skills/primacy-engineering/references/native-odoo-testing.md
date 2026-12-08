@@ -71,11 +71,9 @@ screen does not establish accounting localization, concurrency or a live integra
 
 A local branch can differ from its cached origin ref. Inspect both trees before concluding a
 module is missing. Read the target manifest and dependency closure; establish its actual
-series from source and installation. For the local 20-series qualification, prierp_core
-20.0.1.0.19 was available at prierp-acc ref origin/20.0, revision
-dd055e7d1a7097f7cea877823ac912c0a590b679, tree 7332166abfc0a1501765bd17d72fd4da033ac5ef.
-The local branch named 20.0 lacked that module. This is a tested project pin, not a claim
-that the cached ref is the latest remote release or generally approved for all projects.
+series from source and installation. Verify that the authorized core dependency matches the
+target Odoo series (e.g., `19.0` vs `20.0`) on the exact checked-out ref rather than
+assuming a cached local branch carries the latest release.
 
 Export only the authorized module from that revision to a private addon directory, verify
 its bytes against the archive, and add the directory to the disposable runtime's addons

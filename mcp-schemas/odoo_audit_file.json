@@ -1,6 +1,6 @@
 {
   "name": "odoo_audit_file",
-  "description": "Perform deep static, AST, and semantic inspection of an individual Python, XML, or CSV file in an Odoo module.\n\n    Audits Python files for SQL injection, unparameterized queries, insecure sudo(), compute loops, and mutable defaults.\n    Audits ir.model.access.csv for missing headers, illogical permissions, and duplicate IDs.\n    Audits XML views for deprecated tags (<tree>, attrs, states), unescaped entities, and invalid priority types.\n\n    Args:\n        file_path: Absolute path to the file to inspect.\n\n    Returns:\n        Structured audit report with defect count, severity ratings, and actionable fixes.\n    ",
+  "description": "Perform deep static, AST, and semantic inspection of an individual Python, XML, or CSV file in an Odoo module.\n\nAudits Python files for SQL injection, unparameterized queries, insecure sudo(), compute loops, and mutable defaults.\nAudits ir.model.access.csv for missing headers, illogical permissions, and duplicate IDs.\nAudits XML views for deprecated tags (<tree>, attrs, states), unescaped entities, and invalid priority types.\n\nArgs:\n    file_path: Absolute path to the file to inspect.\n\nReturns:\n    Structured audit report with defect count, severity ratings, and actionable fixes.",
   "parameters": {
     "properties": {
       "file_path": {

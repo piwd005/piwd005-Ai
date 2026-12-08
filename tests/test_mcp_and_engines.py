@@ -166,6 +166,12 @@ class McpAndEngineTests(unittest.TestCase):
         for fname, expected in schemas.items():
             self.assertEqual((schema_dir / fname).read_text(encoding="utf-8"), expected, f"Stale schema: {fname}")
 
+        # Verify sensitive credential parameters are absent from MCP tool schemas
+        for cred_tool in ("odoo_model_inspect.json", "odoo_capture_page.json", "odoo_audit_database.json"):
+            props = json.loads((schema_dir / cred_tool).read_text(encoding="utf-8"))["parameters"]["properties"]
+            for forbidden in ("password", "login", "user"):
+                self.assertNotIn(forbidden, props, f"{cred_tool} must not expose '{forbidden}' parameter")
+
     def test_security_guard_io_and_path_edge_cases(self):
         with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             real_f = os.path.join(td, "note.txt")
@@ -175,6 +181,16 @@ class McpAndEngineTests(unittest.TestCase):
             ok_big, msg_big = security_guard.read_bounded_text(real_f, max_bytes=2)
             self.assertFalse(ok_big)
             self.assertIn("exceeds", msg_big)
+
+            # Benign project .conf allowed while odoo.conf / secrets.conf remain blocked
+            nginx_conf = os.path.join(td, "nginx.conf")
+            with open(nginx_conf, "w", encoding="utf-8") as nf:
+                nf.write("server { listen 80; }\n")
+            self.assertEqual(security_guard.validate_read_path(nginx_conf)[0], True)
+            secrets_conf = os.path.join(td, "secrets.conf")
+            with open(secrets_conf, "w", encoding="utf-8") as sf:
+                sf.write("token=abc\n")
+            self.assertFalse(security_guard.validate_read_path(secrets_conf)[0])
 
             link_f = os.path.join(td, "link.txt")
             os.symlink(real_f, link_f)
@@ -186,6 +202,23 @@ class McpAndEngineTests(unittest.TestCase):
             self.assertFalse(ok_host)
             ok_lh, _ = security_guard.validate_host("localhost")
             self.assertTrue(ok_lh)
+
+            # DNS-rebinding pin: once resolved, socket.getaddrinfo stays pinned to validated IP
+            import socket
+            with mock.patch.object(
+                security_guard,
+                "_ORIG_GETADDRINFO",
+                side_effect=[
+                    [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0))],
+                    [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("169.254.169.254", 0))],
+                ],
+            ):
+                ok_ip, _, pinned = security_guard._resolve_validated_ip("example.com")
+                self.assertTrue(ok_ip)
+                self.assertEqual(pinned, "93.184.216.34")
+                with security_guard._pin_host_resolution("example.com", pinned):
+                    resolved_inside = socket.getaddrinfo("example.com", 443)
+                    self.assertEqual(resolved_inside[0][4][0], "93.184.216.34")
 
     def test_super_api_suite_slo_probe_blueprint_and_test_gen(self):
         with mock.patch.object(

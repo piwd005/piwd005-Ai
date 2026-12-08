@@ -104,8 +104,8 @@ fixture = {
     "payable": payable.id,
     "expense": expense.id,
 }
-if "prierp.license" in env:
-    status = env["prierp.license"].status()
+if "enterprise.license" in env:
+    status = env["enterprise.license"].status()
     if status["locked"]:
         raise ValueError("Normal core licensing locked; no bypass permitted")
     fixture["core_status"] = status["status"]

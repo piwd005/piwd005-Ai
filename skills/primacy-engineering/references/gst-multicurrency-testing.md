@@ -52,4 +52,4 @@ References [Odoo India localization](https://www.odoo.com/documentation/19.0/app
 [Odoo multicurrency](https://www.odoo.com/documentation/19.0/applications/finance/accounting/get_started/multi_currency.html)
 and [CBIC GST FAQs](https://cbic-gst.gov.in/hindi/sectoral-faq.html).
 
-E-invoicing, e-way bills and GST filing are deferred to the PriERP GST integration. Prior local tests are documented in the [GST sandbox reference](gst-edi-sandbox.md).
+E-invoicing, e-way bills and GST filing are deferred to the Enterprise ERP GST integration. Prior local tests are documented in the [GST sandbox reference](gst-edi-sandbox.md).

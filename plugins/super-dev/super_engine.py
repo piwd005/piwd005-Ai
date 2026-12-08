@@ -1332,9 +1332,12 @@ def super_git_audit(target_path: str = ".") -> str:
     staged = subprocess.run(["git", "-C", root, "diff", "--cached", "-U0"], capture_output=True, text=True, timeout=20).stdout
     diff = unstaged + "\n" + staged
 
-    patterns = [
-        ("CRITICAL", "Conflict Marker", re.compile(r"^\+.*(?:<<<<<<<|=======|>>>>>>>)")),
+    code_exts = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".php", ".sh", ".bash", ".go", ".rb", ".java", ".kt"}
+    universal_patterns = [
+        ("CRITICAL", "Conflict Marker", re.compile(r"^\+\s*(?:<{7}|={7}|>{7})(?:\s|$)")),
         ("CRITICAL", "Hardcoded Secret", re.compile(r"^\+.*(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----|password\s*=\s*['\"][^'\"]{4,}['\"])", re.I)),
+    ]
+    code_patterns = [
         ("HIGH", "Debug Leftover", re.compile(r"^\+.*\b(?:dd\(|var_dump\(|print_r\(|pdb\.set_trace\(|breakpoint\()")),
         ("MEDIUM", "Console Log", re.compile(r"^\+.*\bconsole\.log\(")),
         ("HIGH", "Dangerous Eval/Shell", re.compile(r"^\+.*(?:eval\(|shell\s*=\s*True)")),
@@ -1347,7 +1350,9 @@ def super_git_audit(target_path: str = ".") -> str:
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
-        for sev, title, pat in patterns:
+        is_code = os.path.splitext(cur_file)[1].lower() in code_exts
+        active_patterns = universal_patterns + (code_patterns if is_code else [])
+        for sev, title, pat in active_patterns:
             if pat.search(line):
                 snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security_guard.redact_secrets(line[1:].strip()[:120])
                 findings.append(f"[{sev}] {title} in {cur_file}: {snippet}")
@@ -1370,9 +1375,11 @@ def super_git_audit(target_path: str = ".") -> str:
         ok_u, u_text = security_guard.read_bounded_text(full_u)
         if not ok_u:
             continue
+        is_code_u = os.path.splitext(rel_u)[1].lower() in code_exts
+        active_u = universal_patterns + (code_patterns if is_code_u else [])
         for lno, raw_ln in enumerate(u_text.splitlines(), start=1):
             prefixed = "+" + raw_ln
-            for sev, title, pat in patterns:
+            for sev, title, pat in active_u:
                 if pat.search(prefixed):
                     snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security_guard.redact_secrets(raw_ln.strip()[:120])
                     findings.append(f"[{sev}] {title} in untracked {rel_u}:{lno}: {snippet}")
@@ -1471,22 +1478,24 @@ def super_db_check(target: str) -> str:
             return db_msg
         import sqlite3
         conn = sqlite3.connect(f"file:{db_msg}?mode=ro", uri=True)
-        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        missing = []
-        for tbl in tables:
-            fks = conn.execute("SELECT * FROM pragma_foreign_key_list(?)", (tbl,)).fetchall()
-            if not fks:
-                continue
-            idxs = conn.execute("SELECT * FROM pragma_index_list(?)", (tbl,)).fetchall()
-            idx_cols = set()
-            for idx in idxs:
-                for ic in conn.execute("SELECT * FROM pragma_index_info(?)", (idx[1],)).fetchall():
-                    idx_cols.add(ic[2])
-            for fk in fks:
-                if fk[3] not in idx_cols:
-                    missing.append(f"{tbl}.{fk[3]}")
-        conn.close()
-        return f"SQLite DB Diagnostic ({len(tables)} tables): " + (f"Unindexed FKs: {missing}" if missing else "PASS (all FKs indexed)")
+        try:
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+            missing = []
+            for tbl in tables:
+                fks = conn.execute("SELECT * FROM pragma_foreign_key_list(?)", (tbl,)).fetchall()
+                if not fks:
+                    continue
+                idxs = conn.execute("SELECT * FROM pragma_index_list(?)", (tbl,)).fetchall()
+                idx_cols = set()
+                for idx in idxs:
+                    for ic in conn.execute("SELECT * FROM pragma_index_info(?)", (idx[1],)).fetchall():
+                        idx_cols.add(ic[2])
+                for fk in fks:
+                    if fk[3] not in idx_cols:
+                        missing.append(f"{tbl}.{fk[3]}")
+            return f"SQLite DB Diagnostic ({len(tables)} tables): " + (f"Unindexed FKs: {missing}" if missing else "PASS (all FKs indexed)")
+        finally:
+            conn.close()
 
     pg_host = None
     if target.startswith(("postgres://", "postgresql://")):
@@ -1504,6 +1513,7 @@ def super_db_check(target: str) -> str:
         import psycopg2
     except ImportError:
         return "Error: psycopg2-binary not installed."
+    conn = None
     try:
         conn = psycopg2.connect(
             target,
@@ -1530,10 +1540,15 @@ def super_db_check(target: str) -> str:
         unindexed = [f"{r[0]}({r[1]})" for r in cur.fetchall()]
         cur.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock';")
         locks = cur.fetchone()[0]
-        conn.close()
         return f"PostgreSQL Read-Only Diagnostic (host={pg_host}): locks={locks} | unindexed_fks={len(unindexed)} {unindexed[:10]}"
     except Exception as exc:
         return f"PostgreSQL connection error (host={pg_host}): {security_guard.redact_secrets(str(exc))}"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def super_context(target_path: str = ".") -> str:

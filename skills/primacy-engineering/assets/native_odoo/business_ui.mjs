@@ -37,7 +37,7 @@ async function screenshot(name) {await page.screenshot({path:path.join(evidence,
 try {
     const response = await context.request.post(origin+'/web/session/authenticate', {data:{jsonrpc:'2.0',method:'call',params:{db:fixture.db,login:fixture.login,password:fixture.password},id:1}});
     assert.ok((await response.json()).result?.uid, 'Synthetic login');
-    const module = await call('ir.module.module','search_read',[[['name','=','prierp_core']]],{fields:['state','installed_version']});
+    const module = await call('ir.module.module','search_read',[[['name','=','enterprise_core']]],{fields:['state','installed_version']});
     if(fixture.series === 20) assert.equal(module[0]?.state,'installed');
     await page.goto(origin+`/odoo/mrp.production/${fixture.production}`,{waitUntil:'domcontentloaded'});
     await clickAction('mrp.production','action_confirm',page.locator('button[name="action_confirm"]:visible'));

@@ -80,23 +80,23 @@ Operate across nine complementary engineering perspectives depending on task sco
 - Prefer declarative `models.Constraint`, `UniqueIndex`, and `Index` over legacy `_sql_constraints`.
 - Use typed `res.config.settings` getters/setters, `BinaryBytes`/`.content`/`.to_base64()`, `compute_sql` for DB-level sortable/searchable computes, one model per file in `models/`, and explicit XML IDs.
 
-### Law 16 — Mobile Responsiveness & Boundless Root Architecture
-- **Zero Root Overflow Masking**: Never set `overflow-x: hidden` or `overflow: hidden` on `html`, `body`, `.o_action_manager`, `.o_content`, `.o_view_controller`, `#root`, or `#__next`.
-- **Isolated Inner Scroll Containers**: Apply `overflow-x: auto !important; -webkit-overflow-scrolling: touch !important;` on `.o_list_renderer`, `.o_kanban_renderer.o_kanban_grouped`, `.o_gantt_renderer`, `.o_notebook .nav-tabs`, `.o_form_statusbar .o_statusbar_status`.
-- **Responsive Control Panel & Form Stacking ($\le 768\text{px}$)**: Allow `.o_control_panel_main` to wrap (`flex-wrap: wrap !important;`), stack `.o_form_statusbar` vertically, wrap `.oe_button_box` (2-col mobile, 1-col $\le 360\text{px}$), and stack `.o_group` / `.o_inner_group` vertically. Scope module SCSS strictly to parent view containers.
-- **Sub-Table Horizontal Touch Panning**: `.o_field_x2many .o_list_renderer` uses `touch-action: pan-x pan-y !important;`, `table.o_list_table { min-width: 680px !important; table-layout: auto !important; }`, and readable column min-widths (`200px` descriptions, `80px-105px` qty/uom).
-- **Compound Row Anti-Stacking (`.o_row`, `.oe_row`)**: Use `display: inline-flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 0.25rem 0.4rem !important;`, keep inner items `flex: 0 0 auto !important; width: auto !important;`, constrain numeric fields (`50px–90px`) and UoM selects (`60px–110px`).
-- **Empty Bottom Sheet & Phantom Trigger Suppression**: Suppress empty 3-dots adaptive triggers and hide empty bottom sheets (`.o_bottom_sheet:empty, .o_bottom_sheet:not(:has(:not(.d-none):not(.o_hidden):not(.visually-hidden))) { display: none !important; }`).
+### Law 16 — Mobile Responsiveness & Boundless Root Architecture (Odoo Webclient)
+- **Zero Root Overflow Masking**: Avoid `overflow-x: hidden` or `overflow: hidden` on `html`, `body`, `.o_action_manager`, `.o_content`, `.o_view_controller`, `#root`, or `#__next` (it breaks sticky headers and momentum touch scrolling).
+- **Isolated Inner Scroll Containers**: Apply `overflow-x: auto; -webkit-overflow-scrolling: touch;` on `.o_list_renderer`, `.o_kanban_renderer.o_kanban_grouped`, `.o_gantt_renderer`, `.o_notebook .nav-tabs`, `.o_form_statusbar .o_statusbar_status`.
+- **Responsive Control Panel & Form Stacking ($\le 768\text{px}$)**: Allow `.o_control_panel_main` to wrap (`flex-wrap: wrap;`), stack `.o_form_statusbar` vertically, wrap `.oe_button_box` (2-col mobile, 1-col $\le 360\text{px}$), and stack `.o_group` / `.o_inner_group` vertically. Scope module SCSS strictly to parent view containers rather than using blanket `!important` overrides.
+- **Sub-Table Horizontal Touch Panning**: `.o_field_x2many .o_list_renderer` uses `touch-action: pan-x pan-y;`, `table.o_list_table { min-width: 680px; table-layout: auto; }`, and readable column min-widths (`200px` descriptions, `80px-105px` qty/uom).
+- **Compound Row Anti-Stacking (`.o_row`, `.oe_row`)**: Use `display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.4rem;`, keep inner items `flex: 0 0 auto; width: auto;`, constrain numeric fields (`50px–90px`) and UoM selects (`60px–110px`).
+- **Empty Bottom Sheet & Phantom Trigger Suppression**: Suppress empty 3-dots adaptive triggers and hide empty bottom sheets (`.o_bottom_sheet:empty, .o_bottom_sheet:not(:has(:not(.d-none):not(.o_hidden):not(.visually-hidden))) { display: none; }`).
 - **Mobile WebView Downloads**: Bypass `blob:` URLs (which crash native WebViews with `Bad state: Origin is only applicable schemes http and https: blob:...`) by submitting a hidden HTTPS POST form with CSRF token to a `Content-Disposition: attachment` endpoint.
 
-### Law 17 — Manufacturing Scheduling & Gantt Timeline Integrity
+### Law 17 — Manufacturing Scheduling & Gantt Timeline Integrity (Odoo MRP)
 - Valid `mrp.workorder` states are strictly `('blocked', 'ready', 'progress', 'done', 'cancel')` (never `'waiting'` or `'pending'`).
 - Sort operations topologically and call `self.env['resource.calendar.leaves'].flush_model()` before `_get_first_available_slot()`.
 - Compute remaining duration dynamically: `max((wo.duration_expected or 0.0) - (wo.duration or 0.0), 10.0)` (no `duration_remaining`).
 - Filter unscheduled operations (`date_start != False`) out of Gantt timeline lanes and surface unscheduled counts as a badge; enforce minimum cell widths (`55px/h`, `140px/d`, `48px/d`, `95px/m`).
 
-### Law 18 — Mobile Navigation Drawer Z-Index & Full-Height Stacking
-- `.o_app_menu_sidebar` must keep `z-index: 1090 !important;` (above `.modal-backdrop` at `1050`), full height (`min-height: 100vh; height: 100dvh; top: 0; bottom: 0;`), inner scroll only on `.o_burger_menu_content` with `env(safe-area-inset-bottom, 24px)`, and never force `left: 0 !important;`.
+### Law 18 — Mobile Navigation Drawer Z-Index & Full-Height Stacking (Odoo Webclient)
+- `.o_app_menu_sidebar` should maintain `z-index: 1090` (above `.modal-backdrop` at `1050`), full height (`min-height: 100vh; height: 100dvh; top: 0; bottom: 0;`), inner scroll only on `.o_burger_menu_content` with `env(safe-area-inset-bottom, 24px)`, and preserve natural slide-in offsets without forcing `left: 0`.
 
 ### Law 19 — CI, Dependency Integrity & Portable Environment Fallbacks
 - Pin all runtime/plugin dependencies in `requirements.txt`.

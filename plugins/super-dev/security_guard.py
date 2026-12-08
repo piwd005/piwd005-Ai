@@ -1,6 +1,6 @@
 """Centralized MCP Security Gateway for filesystem, SSRF/redirect, DNS, DB, HTTP methods, and secret redaction."""
 
-import glob
+import contextvars
 import ipaddress
 import os
 import re
@@ -8,6 +8,7 @@ import socket
 import tempfile
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
@@ -20,11 +21,12 @@ MAX_REDIRECTS = 5
 SENSITIVE_DIR_PARTS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".git")
 SENSITIVE_FILENAMES = {
     ".env", ".netrc", ".pgpass", ".git-credentials", ".npmrc", ".pypirc",
-    ".odoorc", ".openerp_serverrc", "odoo.conf", ".psqlrc",
+    ".odoorc", ".openerp_serverrc", "odoo.conf", "pg_hba.conf", "pgpass.conf",
+    "secrets.conf", "credentials.conf",
     "id_rsa", "id_ed25519", "id_ecdsa",
     "shadow", "gshadow", "sudoers", "credentials.json",
 }
-SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".conf"}
+SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".ovpn"}
 
 SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
@@ -71,7 +73,7 @@ def get_private_tmp_dir() -> Path:
 
 
 def _is_overly_broad_root(candidate: Path) -> bool:
-    """Reject overly broad root paths such as /, /tmp, /etc, /usr, or $HOME itself."""
+    """Reject overly broad root paths such as /, /tmp, /etc, /usr, $HOME, or ~/Downloads."""
     try:
         resolved = candidate.resolve()
     except OSError:
@@ -90,20 +92,21 @@ def _is_overly_broad_root(candidate: Path) -> bool:
         Path("/tmp"),
         Path(tempfile.gettempdir()).resolve(),
         home_resolved,
+        (home_resolved / "Downloads").resolve(),
     }
     return resolved in broad
 
 
 def get_allowed_roots() -> list[Path]:
-    """Return canonical authorized workspace roots (never broad /tmp or $HOME)."""
+    """Return canonical authorized workspace roots (never broad /tmp, $HOME, or ~/Downloads)."""
     home = Path.home()
     candidates = [
         Path.cwd(),
         home / "Documents",
+        home / "Projects",
+        home / "workspace",
         home / "piwd005-Ai",
     ]
-    for p in glob.glob(str(home / "prierp*")):
-        candidates.append(Path(p))
     env_roots = os.environ.get("PIWD005_ALLOWED_ROOTS", "")
     for r in env_roots.split(":"):
         if r.strip():
@@ -137,6 +140,7 @@ def _check_sensitive_path(resolved: Path) -> Optional[str]:
         fname in SENSITIVE_FILENAMES
         or fname.endswith("_history")
         or ((fname.startswith(".env.") or fname.endswith(".env")) and fname not in (".env.example", ".env.sample"))
+        or (fname.endswith(".conf") and any(tok in fname for tok in ("secret", "credential", "password", "odoo")))
     ):
         return f"Security Block: Reading sensitive file '{resolved.name}' is denied."
     if resolved.suffix.lower() in SENSITIVE_EXTS:
@@ -349,29 +353,77 @@ def _is_prohibited_ip(ip_obj: ipaddress._BaseAddress) -> Optional[str]:
     return None
 
 
-def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> Tuple[bool, str]:
-    """Validate host against metadata blocklist, private IP checks, and explicit allowlists."""
+_PINNED_DNS_MAP: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.ContextVar("piwd005_pinned_dns", default=None)
+_ORIG_GETADDRINFO = socket.getaddrinfo
+
+
+def _pinned_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    pin_map = _PINNED_DNS_MAP.get()
+    if pin_map and isinstance(host, str):
+        pinned_ip = pin_map.get(host.lower().rstrip("."))
+        if pinned_ip:
+            ip_obj = ipaddress.ip_address(pinned_ip)
+            fam = socket.AF_INET6 if ip_obj.version == 6 else socket.AF_INET
+            if family in (0, fam):
+                p_num = int(port) if isinstance(port, (int, str)) and str(port).isdigit() else 0
+                socktype = type or socket.SOCK_STREAM
+                sockproto = proto or socket.IPPROTO_TCP
+                addr = (pinned_ip, p_num, 0, 0) if fam == socket.AF_INET6 else (pinned_ip, p_num)
+                return [(fam, socktype, sockproto, "", addr)]
+    return _ORIG_GETADDRINFO(host, port, family, type, proto, flags)
+
+
+@contextmanager
+def _pin_host_resolution(initial_host: str, initial_ip: Optional[str]):
+    pin_map: Dict[str, str] = {}
+    if initial_host and initial_ip:
+        pin_map[initial_host.lower().rstrip(".")] = initial_ip
+    token = _PINNED_DNS_MAP.set(pin_map)
+    prev = socket.getaddrinfo
+    socket.getaddrinfo = _pinned_getaddrinfo
+    try:
+        yield pin_map
+    finally:
+        socket.getaddrinfo = prev
+        _PINNED_DNS_MAP.reset(token)
+
+
+def _resolve_validated_ip(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> Tuple[bool, str, Optional[str]]:
+    """Resolve host once, reject any prohibited IP, and return the pinned IP."""
     if not host or len(host) > 255 or any(c in host for c in (" ", "/", "@", "\n", "\r", "\t")):
-        return False, "Security Block: Invalid hostname."
+        return False, "Security Block: Invalid hostname.", None
     hl = host.lower().rstrip(".")
     if hl in ("169.254.169.254", "metadata.google.internal", "metadata", "0.0.0.0") or hl.endswith(".internal"):
         if hl not in _allowed_hosts(allowlist_env):
-            return False, f"Security Block: Host '{host}' is blocked (metadata/internal)."
+            return False, f"Security Block: Host '{host}' is blocked (metadata/internal).", None
     if default_local and _is_local_host(hl) and os.environ.get("PIWD005_ALLOW_LOCAL", "1") != "0":
-        return True, host
-    if hl in _allowed_hosts(allowlist_env):
-        return True, host
+        return True, host, ("127.0.0.1" if hl in ("localhost", "127.0.0.1") else "::1")
+    explicit = hl in _allowed_hosts(allowlist_env)
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = _ORIG_GETADDRINFO(host, None)
+        first_ip: Optional[str] = None
         for info in infos:
             ip_str = info[4][0].split("%", 1)[0]
-            ip = ipaddress.ip_address(ip_str)
-            reason = _is_prohibited_ip(ip)
-            if reason:
-                return False, f"Security Block: {reason} ({allowlist_env})."
+            if first_ip is None:
+                first_ip = ip_str
+            if not explicit:
+                ip = ipaddress.ip_address(ip_str)
+                reason = _is_prohibited_ip(ip)
+                if reason:
+                    return False, f"Security Block: {reason} ({allowlist_env}).", None
+        if first_ip is None:
+            return False, f"Security Block: Could not resolve host '{host}'.", None
+        return True, host, first_ip
     except socket.gaierror:
-        return False, f"Security Block: Could not resolve host '{host}'."
-    return True, host
+        if explicit:
+            return True, host, None
+        return False, f"Security Block: Could not resolve host '{host}'.", None
+
+
+def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> Tuple[bool, str]:
+    """Validate host against metadata blocklist, private IP checks, and explicit allowlists."""
+    ok, msg, _ = _resolve_validated_ip(host, allowlist_env=allowlist_env, default_local=default_local)
+    return ok, msg
 
 
 def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:
@@ -406,10 +458,11 @@ def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:
 
 
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Custom urllib redirect handler that revalidates every redirect destination via validate_url."""
+    """Custom urllib redirect handler that revalidates and pins every redirect destination."""
 
-    def __init__(self, for_credentials: bool = False):
+    def __init__(self, for_credentials: bool = False, pin_map: Optional[Dict[str, str]] = None):
         self.for_credentials = for_credentials
+        self.pin_map = pin_map if pin_map is not None else {}
         self.hops = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -419,6 +472,11 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         ok, err_or_url = validate_url(newurl, for_credentials=self.for_credentials)
         if not ok:
             raise urllib.error.URLError(err_or_url)
+        rhost = (urlparse(newurl).hostname or "").lower().rstrip(".")
+        if rhost and rhost not in self.pin_map:
+            ok_ip, _, pinned_ip = _resolve_validated_ip(rhost, default_local=True)
+            if ok_ip and pinned_ip:
+                self.pin_map[rhost] = pinned_ip
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new_req is not None and urlparse(newurl).netloc != urlparse(req.full_url).netloc:
             for hdr in ("Authorization", "Proxy-Authorization", "Cookie"):
@@ -436,7 +494,7 @@ def safe_http_request(
     max_bytes: int = MAX_HTTP_BYTES,
     allow_mutating: bool = False,
 ) -> Tuple[int, Dict[str, str], str]:
-    """Perform SSRF-validated, redirect-checked, byte-bounded HTTP request."""
+    """Perform SSRF-validated, DNS-pinned, redirect-checked, byte-bounded HTTP request."""
     ok_url, url_msg = validate_url(url)
     if not ok_url:
         raise ValueError(url_msg)
@@ -450,14 +508,20 @@ def safe_http_request(
             "Pass allow_mutating=True or set PIWD005_ALLOW_MUTATING_HTTP=1."
         )
 
+    parsed_host = (urlparse(url).hostname or "").lower().rstrip(".")
+    ok_ip, ip_msg, pinned_ip = _resolve_validated_ip(parsed_host, default_local=True)
+    if not ok_ip:
+        raise ValueError(ip_msg)
+
     eff_headers = headers or {"User-Agent": "SuperAI-Verifier/1.0", "Accept": "application/json"}
     req_data = data.encode("utf-8") if data else None
     req = urllib.request.Request(url, data=req_data, headers=eff_headers, method=eff_method)
-    opener = urllib.request.build_opener(_ValidatingRedirectHandler())
-    with opener.open(req, timeout=timeout) as resp:
-        raw = resp.read(max_bytes)
-        text = raw.decode("utf-8", errors="replace")
-        return resp.status, dict(resp.headers), text
+    with _pin_host_resolution(parsed_host, pinned_ip) as pin_map:
+        opener = urllib.request.build_opener(_ValidatingRedirectHandler(pin_map=pin_map))
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(max_bytes)
+            text = raw.decode("utf-8", errors="replace")
+            return resp.status, dict(resp.headers), text
 
 
 def install_playwright_egress_guard(context, allowed_netloc: Optional[str] = None) -> None:

@@ -4,7 +4,7 @@ Prepare approved PiCloud or existing pipeline releases.
 
 ## Trigger and boundary
 
-Use for requests such as “Prepare a PriERP release review”. Select another route for unrelated work. This route supplies procedures and grants no runtime permissions.
+Use for requests such as “Prepare a Enterprise ERP release review”. Select another route for unrelated work. This route supplies procedures and grants no runtime permissions.
 
 ## Required context
 

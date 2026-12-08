@@ -1,6 +1,6 @@
-# PriERP GST integration sandbox
+# Enterprise ERP GST integration sandbox
 
-E-invoicing, e-way bills and GST filing are deferred to a future PriERP GST
+E-invoicing, e-way bills and GST filing are deferred to a future ERP GST
 integration. Keep the sandbox procedure below as a reference for that work.
 
 Verify the installed addon and its Odoo series before selecting a filing path.
@@ -10,7 +10,7 @@ manual record. Use a provider acknowledgment to establish remote acceptance.
 A configured GST username alone does not establish an active GSP connection.
 
 On a disposable database with an explicit loopback listener and outbound
-network blocked, install the matching private `prierp_core` and
+network blocked, install the matching private core and
 `pi_gst_accounting` addons, followed by the original `primacy_gst_edi_qa`
 fixture in `assets/native_odoo`. Run the fixture against the reviewed
 application fixes. The private fixes are retained in the application

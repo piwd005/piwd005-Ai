@@ -14,7 +14,7 @@ plugin_paths = [
     os.path.join(repo_root, "plugins", "odoo-dev"),
     os.path.expanduser("~/.gemini/config/plugins/odoo-dev"),
 ]
-for p in plugin_paths:
+for p in reversed(plugin_paths):
     if os.path.isdir(p) and p not in sys.path:
         sys.path.insert(0, p)
 
@@ -170,19 +170,19 @@ def main():
     elif args.command == "ping":
         print(mcp_server.odoo_rpc_ping(args.host, args.port, args.protocol))
     elif args.command == "inspect-model":
-        print(mcp_server.odoo_model_inspect(args.model, args.db, args.host, args.port, args.user, args.password))
+        print(mcp_server._odoo_model_inspect_impl(args.model, args.db, args.host, args.port, args.user, args.password))
     elif args.command == "read":
         print(mcp_server.odoo_read_file(os.path.abspath(args.file), args.max_rows, args.max_pages))
     elif args.command == "scaffold":
         print(mcp_server.odoo_scaffold_module(args.name, args.target_dir, args.version, args.model))
     elif args.command == "screenshot":
-        print(mcp_server.odoo_capture_page(args.url, args.login, args.password, args.db, args.action_url, args.output, args.wait))
+        print(mcp_server._odoo_capture_page_impl(args.url, args.login, args.password, args.db, args.action_url, args.output, args.wait))
     elif args.command == "file-audit":
         print(mcp_server.odoo_audit_file(os.path.abspath(args.file)))
     elif args.command == "folder-audit":
         print(mcp_server.odoo_audit_module_folder(os.path.abspath(args.path)))
     elif args.command == "db-audit":
-        print(mcp_server.odoo_audit_database(args.db, args.host, args.port, args.user, args.password, args.rpc_port))
+        print(mcp_server._odoo_audit_database_impl(args.db, args.host, args.port, args.user, args.password, args.rpc_port))
     elif args.command == "pre-upgrade":
         res = mcp_server.odoo_pre_upgrade_audit(os.path.abspath(args.path))
         print(res)

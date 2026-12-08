@@ -351,8 +351,7 @@ def odoo_rpc_ping(host: str = "localhost", port: int = 8069, protocol: str = "js
         return f"Connection Failed to {host}:{port} ({protocol}): {security_guard.redact_secrets(str(exc))}"
 
 
-@server.tool()
-def odoo_model_inspect(
+def _odoo_model_inspect_impl(
     model_name: str,
     db: str,
     host: str = "localhost",
@@ -360,7 +359,7 @@ def odoo_model_inspect(
     user: Optional[str] = None,
     password: Optional[str] = None,
 ) -> str:
-    """Query live field definitions and metadata for an Odoo model on an approved instance (prefer ODOO_UAT_USER/ODOO_UAT_PASSWORD env vars)."""
+    """Internal implementation for model inspection (supports CLI overrides or env vars)."""
     try:
         odoo = _connect_odoo_rpc(
             host=host, port=port, db=db, user=user, password=password, require_auth=True, timeout=10
@@ -386,6 +385,17 @@ def odoo_model_inspect(
         return str(p_err)
     except Exception as exc:
         return f"Error inspecting model '{model_name}': {security_guard.redact_secrets(str(exc))}"
+
+
+@server.tool()
+def odoo_model_inspect(
+    model_name: str,
+    db: str,
+    host: str = "localhost",
+    port: int = 8069,
+) -> str:
+    """Query live field definitions for an Odoo model on an approved instance (authenticates via ODOO_UAT_USER/ODOO_UAT_PASSWORD env vars)."""
+    return _odoo_model_inspect_impl(model_name=model_name, db=db, host=host, port=port)
 
 
 _ALLOWED_READ_EXTS = {
@@ -903,6 +913,29 @@ Next steps:
 @server.tool()
 def odoo_capture_page(
     url: str = "http://localhost:8069",
+    database: Optional[str] = None,
+    action_url: Optional[str] = None,
+    output_path: Optional[str] = None,
+    wait_time_ms: int = 3000,
+    full_page: bool = True,
+    viewport_width: int = 1440,
+    viewport_height: int = 900,
+) -> str:
+    """Capture a screenshot of an Odoo view/page and check for visual or JS console errors (uses ODOO_UAT_USER/ODOO_UAT_PASSWORD env vars if login is needed)."""
+    return _odoo_capture_page_impl(
+        url=url,
+        database=database,
+        action_url=action_url,
+        output_path=output_path,
+        wait_time_ms=wait_time_ms,
+        full_page=full_page,
+        viewport_width=viewport_width,
+        viewport_height=viewport_height,
+    )
+
+
+def _odoo_capture_page_impl(
+    url: str = "http://localhost:8069",
     login: Optional[str] = None,
     password: Optional[str] = None,
     database: Optional[str] = None,
@@ -913,26 +946,7 @@ def odoo_capture_page(
     viewport_width: int = 1440,
     viewport_height: int = 900,
 ) -> str:
-    """Capture a screenshot of an Odoo view/page on the running server and check for visual or JS console errors.
-
-    Automates browser navigation, logs in if needed, waits for OWL/webclient rendering,
-    captures full-page screenshot to disk, and inspects for crash dialogs and JS console errors.
-
-    Args:
-        url: Base Odoo server URL (e.g. http://localhost:8069).
-        login: User login (or set ODOO_UAT_USER env var).
-        password: User password (or set ODOO_UAT_PASSWORD env var).
-        database: Optional Odoo database name (if multiple DBs exist).
-        action_url: Target URL path or action hash (e.g. '/web#action=crm.crm_lead_all_leads' or '/odoo/action-123').
-        output_path: Destination path for the screenshot .png inside ~/.gemini/antigravity/screenshots or /tmp.
-        wait_time_ms: Milliseconds to wait after page load for OWL rendering and animations (default: 3000).
-        full_page: Whether to take a full page screenshot (default: True).
-        viewport_width: Browser viewport width (default: 1440).
-        viewport_height: Browser viewport height (default: 900).
-
-    Returns:
-        Structured report with screenshot path, HTTP status, detected JS console errors, and any visible crash modals.
-    """
+    """Internal implementation for Odoo page capture (supports CLI overrides or env vars)."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -1350,32 +1364,27 @@ def odoo_audit_database(
     db: str,
     host: str = "localhost",
     port: int = 5432,
-    user: str = "odoo",
+    rpc_port: int = 8069,
+) -> str:
+    """Audit an Odoo PostgreSQL database for missing FK indexes, orphaned XML IDs, and ledger balance (reads ODOO_DB_USER/ODOO_DB_PASSWORD env vars)."""
+    return _odoo_audit_database_impl(db=db, host=host, port=port, rpc_port=rpc_port)
+
+
+def _odoo_audit_database_impl(
+    db: str,
+    host: str = "localhost",
+    port: int = 5432,
+    user: Optional[str] = None,
     password: Optional[str] = None,
     rpc_port: int = 8069,
 ) -> str:
-    """Audit an Odoo PostgreSQL database for missing foreign key indexes, orphaned XML IDs, and financial balance.
-
-    Inspects:
-    1. Unindexed foreign keys causing slow queries and deadlocks.
-    2. Orphaned ir.model.data external IDs.
-    3. Double-entry financial balancing (sum(debit) == sum(credit)).
-    4. Active PostgreSQL transaction locks and blockers.
-
-    Args:
-        db: Odoo PostgreSQL database name.
-        host: Database host (default: localhost).
-        port: PostgreSQL port (default: 5432).
-        user: Database user (default: odoo).
-        password: Database password.
-        rpc_port: Odoo JSON-RPC port (default: 8069).
-
-    Returns:
-        Structured database health report.
-    """
+    """Internal implementation for read-only Odoo PostgreSQL audit."""
     ok_host, host_msg = security_guard.validate_host(host, allowlist_env="PIWD005_DB_HOSTS")
     if not ok_host:
         return host_msg
+
+    eff_user = user or os.environ.get("ODOO_DB_USER", "odoo")
+    eff_password = password if password is not None else os.environ.get("ODOO_DB_PASSWORD")
 
     report = [
         "==================================================",
@@ -1384,18 +1393,19 @@ def odoo_audit_database(
         "==================================================",
     ]
 
+    conn = None
     try:
         import psycopg2
         conn_kwargs = {
             "dbname": db,
             "host": host,
             "port": port,
-            "user": user,
+            "user": eff_user,
             "connect_timeout": 5,
             "options": "-c default_transaction_read_only=on -c statement_timeout=10000",
         }
-        if password:
-            conn_kwargs["password"] = password
+        if eff_password:
+            conn_kwargs["password"] = eff_password
 
         conn = psycopg2.connect(**conn_kwargs)
         cur = conn.cursor()
@@ -1547,9 +1557,6 @@ def odoo_audit_database(
         if leaks_found == 0:
             report.append("✓ Multi-Company Isolation: Zero cross-company relational leaks detected.")
 
-        cur.close()
-        conn.close()
-
     except Exception as exc:
         report.append(f"\nℹ PostgreSQL direct catalog check unavailable: {security_guard.redact_secrets(str(exc))}")
         report.append("Attempting Odoo JSON-RPC connectivity check...")
@@ -1561,6 +1568,12 @@ def odoo_audit_database(
                 report.append(f"⚠ Database '{db}' not found in Odoo database list on port {rpc_port}.")
         except Exception as rpc_exc:
             report.append(f"❌ Odoo RPC connection failed: {security_guard.redact_secrets(str(rpc_exc))}")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     return "\n".join(report)
 

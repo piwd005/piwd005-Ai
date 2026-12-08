@@ -529,10 +529,12 @@ class TestOrder(models.Model):
         fake_odoo.env.__getitem__.return_value.fields_get.return_value = {
             "name": {"type": "char", "string": "Name", "required": True, "readonly": False}
         }
-        with mock.patch("odoorpc.ODOO", return_value=fake_odoo):
+        with mock.patch("odoorpc.ODOO", return_value=fake_odoo), mock.patch.dict(
+            os.environ, {"ODOO_UAT_USER": "u", "ODOO_UAT_PASSWORD": "p"}
+        ):
             ping_res = json.loads(odoo_mod.odoo_rpc_ping("localhost", 8069, "jsonrpc"))
             self.assertEqual(ping_res["status"], "connected")
-            insp_res = json.loads(odoo_mod.odoo_model_inspect("res.partner", "demo_db", "localhost", 8069, "u", "p"))
+            insp_res = json.loads(odoo_mod.odoo_model_inspect("res.partner", "demo_db", "localhost", 8069))
             self.assertEqual(insp_res["total_fields"], 1)
             doc_res = odoo_mod.odoo_doctor("localhost", 8069)
             self.assertIn("Live Odoo Server: Connected", doc_res)

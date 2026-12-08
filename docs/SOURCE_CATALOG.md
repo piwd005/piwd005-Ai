@@ -40,7 +40,7 @@ Routes: skill-maintenance, knowledge, optimization
 | `odoo-ui` | OWL, XML views, QWeb and portal behavior | `references/odoo-development.md` |
 | `migration` | Master data, addon upgrades and reconciliations | `references/migration.md` |
 | `python-api` | Python services, APIs, transactions and background work | `references/python-api.md` |
-| `ai-rag` | PriERP/PiCloud agents, retrieval and evaluations | `references/ai-rag.md` |
+| `ai-rag` | Enterprise ERP/PiCloud agents, retrieval and evaluations | `references/ai-rag.md` |
 | `mcp` | MCP tools, adapters, identity and authorization | `references/mcp-guardrails.md` |
 | `security` | Threat modeling, guardrails and authorized security review | `references/cybersecurity.md` |
 | `testing` | Test planning, regression and browser evidence | `references/testing-debugging.md` |
@@ -57,7 +57,7 @@ Routes: skill-maintenance, knowledge, optimization
 | `training-docs` | Role-based training, handover, process and user guide drafts | `references/training-docs.md` |
 | `performance` | Profile measured latency, query volume and resource use | `references/performance.md` |
 | `skill-maintenance` | Research, review, pin, evaluate and update skill candidates | `references/skill-governance.md` |
-| `agent-product-evaluation` | Evaluate Odoo AI products and independent PriERP implementation options | `references/agent-product-evaluation.md` |
+| `agent-product-evaluation` | Evaluate Odoo AI products and independent Enterprise ERP implementation options | `references/agent-product-evaluation.md` |
 
 ## Research sources and decisions
 
@@ -376,7 +376,7 @@ State: NOT_INSTALLED; EXECUTION_NOT_APPROVED; PIN_REQUIRED.
 Source: https://github.com/pantalytics/pan_ai_pro
 Type/provenance: vendor application. Decision: REFERENCE_ONLY.
 Reference behaviors for agents inside Odoo; not an IDE skill.
-Admission note: Elastic License 2.0; hosted/managed-service restriction requires commercial clearance before PriERP adoption. No bypass of pairing or entitlement.
+Admission note: Elastic License 2.0; hosted/managed-service restriction requires commercial clearance before Enterprise ERP adoption. No bypass of pairing or entitlement.
 State: NOT_INSTALLED; EXECUTION_NOT_APPROVED; PIN_REQUIRED.
 
 ### pan-ai-pro-license - AI Pro license

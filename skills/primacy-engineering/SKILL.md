@@ -1,6 +1,6 @@
 ---
 name: primacy-engineering
-description: Deliver Primacy Odoo and PriERP development, functional UAT, AI/MCP engineering, support and delivery work using scoped evidence and existing components. Use for these engineering and business workflows, including unfamiliar addon mapping and product evaluation.
+description: Deliver Primacy Odoo and Enterprise ERP development, functional UAT, AI/MCP engineering, support and delivery work using scoped evidence and existing components. Use for these engineering and business workflows, including unfamiliar addon mapping and product evaluation.
 ---
 
 # Primacy engineering
@@ -86,7 +86,7 @@ models, views, access rules and tests before modifying shared logic. Keep one co
 and serial work by default. Delegate only independent authorized work with isolated scope
 and a bounded cost. Do not create agents just because routes exist.
 
-PriERP is reported as Community plus Primacy modules. Verify the actual deployment.
+Enterprise ERP is reported as Community plus Primacy modules. Verify the actual deployment.
 Inspect reported RAG, gateway, registry and PiCloud components before replacing them.
 Label facts VERIFIED_IN_REPO, REPORTED_UNVERIFIED, PROPOSED or DEPRECATED with evidence.
 Keep Enterprise and protected third-party implementations out of original Community work.
