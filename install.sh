@@ -110,9 +110,27 @@ fi
 # 5. Copy Skills (with backup across Gemini, Codex/Agents, and Claude dirs)
 echo "📂 Step 4: Installing Global Skills (backing up existing targets if present)..."
 if [ "$DRY_RUN" -eq 0 ]; then
+    SKILL_MANIFEST="$HOME/.local/share/piwd005-ai/installed_skills.txt"
+    mkdir -p "$(dirname "$SKILL_MANIFEST")"
+    if [ -f "$SKILL_MANIFEST" ]; then
+        while IFS= read -r prev_skill; do
+            [ -n "$prev_skill" ] || continue
+            if [ ! -d "$SCRIPT_DIR/skills/$prev_skill" ]; then
+                for base_dir in "$HOME/.gemini/config/skills" "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+                    if [ -d "$base_dir/$prev_skill" ]; then
+                        backup_if_exists "$base_dir/$prev_skill"
+                        rm -rf "$base_dir/$prev_skill"
+                        echo "  ↳ Pruned removed skill: $base_dir/$prev_skill"
+                    fi
+                done
+            fi
+        done < "$SKILL_MANIFEST"
+    fi
+    : > "$SKILL_MANIFEST.tmp"
     for skill_dir in "$SCRIPT_DIR/skills/"*; do
         [ -d "$skill_dir" ] || continue
         sname="$(basename "$skill_dir")"
+        echo "$sname" >> "$SKILL_MANIFEST.tmp"
         backup_if_exists "$HOME/.gemini/config/skills/$sname"
         backup_if_exists "$HOME/.agents/skills/$sname"
         backup_if_exists "$HOME/.claude/skills/$sname"
@@ -120,10 +138,11 @@ if [ "$DRY_RUN" -eq 0 ]; then
         cp -r "$skill_dir" "$HOME/.agents/skills/"
         cp -r "$skill_dir" "$HOME/.claude/skills/"
     done
+    mv "$SKILL_MANIFEST.tmp" "$SKILL_MANIFEST"
     echo "✓ Skills installed in ~/.gemini/config/skills/, ~/.agents/skills/, and ~/.claude/skills/"
 else
     skill_count=$(find "$SCRIPT_DIR/skills" -maxdepth 1 -mindepth 1 -type d | wc -l)
-    echo "[DRY-RUN] Would back up and sync $skill_count skills to ~/.gemini, ~/.agents, and ~/.claude"
+    echo "[DRY-RUN] Would back up, prune removed managed skills, and sync $skill_count skills to ~/.gemini, ~/.agents, and ~/.claude"
 fi
 
 # 6. Copy Plugins (odoo-dev and super-dev)

@@ -381,6 +381,42 @@ class McpAndEngineTests(unittest.TestCase):
             proc = subprocess.run([sys.executable, os.path.join(REPO_ROOT, cli), "doctor"], capture_output=True, text=True, timeout=20)
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_odoo_compat_read_file_and_schema_cli(self):
+        import subprocess
+        odoo_mod = _load_mod("odoo_mcp_compat", "plugins/odoo-dev/mcp_server.py")
+
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            legacy_xml = os.path.join(td, "legacy.xml")
+            with open(legacy_xml, "w", encoding="utf-8") as f:
+                f.write('<odoo><tree attrs="{}"><field name="x" states="draft"/></tree></odoo>\n')
+            legacy_py = os.path.join(td, "legacy.py")
+            with open(legacy_py, "w", encoding="utf-8") as f:
+                f.write("class M:\n    def name_get(self):\n        return []\n")
+            legacy_js = os.path.join(td, "legacy.js")
+            with open(legacy_js, "w", encoding="utf-8") as f:
+                f.write("this._rpc({});\n")
+
+            compat = odoo_mod.odoo_version_compat_check(td, "19.0")
+            self.assertIn("<tree> tag used", compat)
+            self.assertIn("'attrs' used", compat)
+            self.assertIn("'name_get()' used", compat)
+            self.assertIn("'this._rpc' legacy method used", compat)
+
+            json_f = os.path.join(td, "sample.json")
+            with open(json_f, "w", encoding="utf-8") as jf:
+                jf.write('{"hello": "world"}')
+            self.assertIn("world", odoo_mod.odoo_read_file(json_f))
+            self.assertIn("does not exist", odoo_mod.odoo_read_file(os.path.join(td, "missing.md")))
+
+        proc = subprocess.run(
+            [sys.executable, os.path.join(REPO_ROOT, "scripts", "build_mcp_schemas.py"), "--check"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("33 MCP schemas", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
