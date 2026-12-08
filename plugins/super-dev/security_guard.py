@@ -1,4 +1,4 @@
-"""Centralized MCP Security Gateway for filesystem, SSRF, DB, HTTP methods, and secret redaction."""
+"""Centralized MCP Security Gateway for filesystem, SSRF/redirect, DNS, DB, HTTP methods, and secret redaction."""
 
 import glob
 import ipaddress
@@ -6,10 +6,16 @@ import os
 import re
 import socket
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
 
 MAX_READ_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_HTTP_BYTES = 512 * 1024        # 512 KB cap for HTTP response previews/specs
+MAX_URL_LEN = 2048
+MAX_REDIRECTS = 5
 
 SENSITIVE_DIR_PARTS = (".ssh", ".aws", ".gnupg", ".kube", ".docker")
 SENSITIVE_FILENAMES = {
@@ -28,8 +34,11 @@ SECRET_PATTERNS = [
     (re.compile(r"(postgres(?:ql)?://[^:\s]+:)([^@\s]+)(@)"), r"\1[REDACTED]\3"),
 ]
 
+_PRIVATE_TMP_DIR: Optional[Path] = None
+
 
 def redact_secrets(text: str) -> str:
+    """Redact credentials, private keys, tokens, and DSN passwords from output text."""
     if not text:
         return text
     out = str(text)
@@ -38,7 +47,49 @@ def redact_secrets(text: str) -> str:
     return out
 
 
-def get_allowed_roots(allow_tmp: bool = True) -> list[Path]:
+def get_private_tmp_dir() -> Path:
+    """Create or return an isolated 0700 private session temp directory (never shared /tmp)."""
+    global _PRIVATE_TMP_DIR
+    if _PRIVATE_TMP_DIR is not None and _PRIVATE_TMP_DIR.is_dir():
+        return _PRIVATE_TMP_DIR
+    base = Path.home() / ".local" / "share" / "piwd005-ai" / "tmp"
+    try:
+        base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(base, 0o700)
+        session_dir = Path(tempfile.mkdtemp(prefix="session_", dir=str(base)))
+    except OSError:
+        session_dir = Path(tempfile.mkdtemp(prefix="piwd005_session_"))
+    os.chmod(session_dir, 0o700)
+    _PRIVATE_TMP_DIR = session_dir.resolve()
+    return _PRIVATE_TMP_DIR
+
+
+def _is_overly_broad_root(candidate: Path) -> bool:
+    """Reject overly broad root paths such as /, /tmp, /etc, /usr, or $HOME itself."""
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return True
+    home_resolved = Path.home().resolve()
+    broad = {
+        Path("/"),
+        Path("/etc"),
+        Path("/usr"),
+        Path("/var"),
+        Path("/bin"),
+        Path("/sbin"),
+        Path("/lib"),
+        Path("/boot"),
+        Path("/root"),
+        Path("/tmp"),
+        Path(tempfile.gettempdir()).resolve(),
+        home_resolved,
+    }
+    return resolved in broad
+
+
+def get_allowed_roots() -> list[Path]:
+    """Return canonical authorized workspace roots (never broad /tmp or $HOME)."""
     home = Path.home()
     candidates = [
         Path.cwd(),
@@ -47,17 +98,18 @@ def get_allowed_roots(allow_tmp: bool = True) -> list[Path]:
     ]
     for p in glob.glob(str(home / "prierp*")):
         candidates.append(Path(p))
-    if allow_tmp:
-        candidates.append(Path(tempfile.gettempdir()))
-        candidates.append(Path("/tmp"))
     env_roots = os.environ.get("PIWD005_ALLOWED_ROOTS", "")
     for r in env_roots.split(":"):
         if r.strip():
-            candidates.append(Path(r.strip()))
+            cand = Path(os.path.expanduser(r.strip()))
+            if not _is_overly_broad_root(cand):
+                candidates.append(cand)
     resolved = []
     for c in candidates:
         try:
-            resolved.append(c.resolve())
+            rc = c.resolve()
+            if not _is_overly_broad_root(rc) and rc not in resolved:
+                resolved.append(rc)
         except OSError:
             pass
     return resolved
@@ -70,7 +122,22 @@ def _is_under_any(target: Path, roots: list[Path]) -> bool:
     return False
 
 
-def validate_read_path(file_path: str, allow_tmp: bool = True, max_bytes: int = MAX_READ_BYTES) -> tuple[bool, str]:
+def _check_sensitive_path(resolved: Path) -> Optional[str]:
+    parts = set(resolved.parts)
+    if parts & set(SENSITIVE_DIR_PARTS) or "/.gemini/config" in str(resolved):
+        return "Security Block: Access to sensitive credential/config directory is denied."
+    fname = resolved.name.lower()
+    if fname in SENSITIVE_FILENAMES or (fname.startswith(".env.") and fname not in (".env.example", ".env.sample")):
+        return f"Security Block: Reading sensitive file '{resolved.name}' is denied."
+    if resolved.suffix.lower() in SENSITIVE_EXTS:
+        return f"Security Block: Reading private key/certificate file '{resolved.name}' is denied."
+    return None
+
+
+def validate_read_path(file_path: str, max_bytes: int = MAX_READ_BYTES) -> Tuple[bool, str]:
+    """Authorize reading an existing regular file within approved roots without sensitive files."""
+    if not file_path or len(file_path) > 4096:
+        return False, "Security Block: Invalid file path."
     try:
         resolved = Path(os.path.expanduser(file_path)).resolve(strict=True)
     except FileNotFoundError:
@@ -81,17 +148,13 @@ def validate_read_path(file_path: str, allow_tmp: bool = True, max_bytes: int = 
     if not resolved.is_file():
         return False, f"Error: '{file_path}' is not a regular file."
 
-    if os.environ.get("PIWD005_ALLOW_SENSITIVE") != "1":
-        parts = set(resolved.parts)
-        if parts & set(SENSITIVE_DIR_PARTS) or "/.gemini/config" in str(resolved):
-            return False, "Security Block: Access to sensitive credential/config directory is denied."
-        fname = resolved.name.lower()
-        if fname in SENSITIVE_FILENAMES or (fname.startswith(".env.") and fname not in (".env.example", ".env.sample")):
-            return False, f"Security Block: Reading sensitive file '{resolved.name}' is denied."
-        if resolved.suffix.lower() in SENSITIVE_EXTS:
-            return False, f"Security Block: Reading private key/certificate file '{resolved.name}' is denied."
+    sens_err = _check_sensitive_path(resolved)
+    if sens_err:
+        return False, sens_err
 
-    roots = get_allowed_roots(allow_tmp=allow_tmp)
+    roots = get_allowed_roots()
+    if _PRIVATE_TMP_DIR is not None:
+        roots.append(_PRIVATE_TMP_DIR)
     if not _is_under_any(resolved, roots):
         return False, f"Security Block: Path '{resolved}' is outside approved workspace roots."
 
@@ -102,36 +165,149 @@ def validate_read_path(file_path: str, allow_tmp: bool = True, max_bytes: int = 
     return True, str(resolved)
 
 
+def validate_dir_or_file(target_path: str) -> Tuple[bool, str]:
+    """Authorize inspecting a file or directory within approved workspace roots."""
+    if not target_path or len(target_path) > 4096:
+        return False, "Security Block: Invalid target path."
+    try:
+        resolved = Path(os.path.expanduser(target_path)).resolve(strict=True)
+    except FileNotFoundError:
+        return False, f"Error: Path '{target_path}' does not exist."
+    except OSError as exc:
+        return False, f"Error resolving path: {redact_secrets(str(exc))}"
+
+    sens_err = _check_sensitive_path(resolved)
+    if sens_err:
+        return False, sens_err
+
+    roots = get_allowed_roots()
+    if _PRIVATE_TMP_DIR is not None:
+        roots.append(_PRIVATE_TMP_DIR)
+    if not _is_under_any(resolved, roots):
+        return False, f"Security Block: Path '{resolved}' is outside approved workspace roots."
+
+    return True, str(resolved)
+
+
+def read_bounded_text(file_path: str, max_bytes: int = MAX_READ_BYTES) -> Tuple[bool, str]:
+    """Open file with O_NOFOLLOW and enforce max_bytes while streaming to prevent TOCTOU OOM."""
+    ok, resolved_or_err = validate_read_path(file_path, max_bytes=max_bytes)
+    if not ok:
+        return False, resolved_or_err
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(resolved_or_err, flags)
+    except OSError as exc:
+        return False, f"Error opening file safely: {redact_secrets(str(exc))}"
+    try:
+        st = os.fstat(fd)
+        if st.st_size > max_bytes:
+            return False, f"Security Block: File size exceeds max allowed limit ({max_bytes} bytes)."
+        with os.fdopen(fd, "rb") as f:
+            raw = f.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            return False, f"Security Block: File stream exceeded max allowed limit ({max_bytes} bytes)."
+        return True, raw.decode("utf-8", errors="replace")
+    except OSError as exc:
+        return False, f"Error reading file safely: {redact_secrets(str(exc))}"
+
+
 def validate_write_path(
     file_path: str,
     must_not_exist: bool = False,
     screenshot_only: bool = False,
-) -> tuple[bool, str]:
+) -> Tuple[bool, str]:
+    """Authorize a destination path inside approved roots or private screenshot directory."""
+    if not file_path or len(file_path) > 4096:
+        return False, "Security Block: Invalid write path."
     try:
-        resolved = Path(os.path.expanduser(file_path)).resolve()
+        raw_path = Path(os.path.expanduser(file_path))
+        if raw_path.is_symlink():
+            return False, f"Security Block: Refusing symlink destination '{raw_path}'."
+        resolved = raw_path.resolve()
     except OSError as exc:
         return False, f"Error resolving write path: {redact_secrets(str(exc))}"
+
+    sens_err = _check_sensitive_path(resolved)
+    if sens_err:
+        return False, sens_err
 
     if screenshot_only:
         shot_roots = [
             (Path.home() / ".gemini" / "antigravity" / "screenshots").resolve(),
-            Path(tempfile.gettempdir()).resolve(),
-            Path("/tmp").resolve(),
+            get_private_tmp_dir(),
         ]
         custom = os.environ.get("PIWD005_SHOT_DIR")
         if custom:
-            shot_roots.append(Path(custom).resolve())
+            cand = Path(os.path.expanduser(custom))
+            if not _is_overly_broad_root(cand):
+                shot_roots.append(cand.resolve())
+        for root in get_allowed_roots():
+            shot_roots.append(root)
         if not _is_under_any(resolved, shot_roots):
-            return False, f"Security Block: Screenshot output '{resolved}' must stay inside approved screenshot directory."
+            return False, f"Security Block: Screenshot output '{resolved}' must stay inside approved screenshot/workspace directory."
     else:
-        roots = get_allowed_roots(allow_tmp=True)
+        roots = get_allowed_roots()
+        roots.append(get_private_tmp_dir())
         if not _is_under_any(resolved, roots):
             return False, f"Security Block: Write path '{resolved}' is outside approved workspace roots."
 
     if must_not_exist and resolved.exists():
-        return False, f"Safety Block: Destination '{resolved}' already exists. Pass overwrite/explicit path to replace."
+        return False, f"Safety Block: Destination '{resolved}' already exists. Pass overwrite=True or choose a new path."
 
     return True, str(resolved)
+
+
+def atomic_write_text(
+    file_path: str,
+    content: str,
+    must_not_exist: bool = False,
+    mode: int = 0o644,
+) -> Tuple[bool, str]:
+    """Atomically write text to an authorized path using exclusive creation or temp-file + fsync + replace."""
+    ok, dest_or_err = validate_write_path(file_path, must_not_exist=must_not_exist)
+    if not ok:
+        return False, dest_or_err
+
+    dest = Path(dest_or_err)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    if must_not_exist:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(dest, flags, mode)
+        except FileExistsError:
+            return False, f"Safety Block: Destination '{dest}' already exists."
+        except OSError as exc:
+            return False, f"Error creating '{dest}': {redact_secrets(str(exc))}"
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            return True, str(dest)
+        except Exception as exc:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False, f"Error writing '{dest}': {redact_secrets(str(exc))}"
+
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".piwd_tmp_", dir=str(dest.parent))
+    try:
+        os.chmod(tmp_name, mode)
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, dest)
+        return True, str(dest)
+    except Exception as exc:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        return False, f"Error atomically writing '{dest}': {redact_secrets(str(exc))}"
 
 
 def _is_local_host(host: str) -> bool:
@@ -147,12 +323,30 @@ def _allowed_hosts(extra_env: str = "PIWD005_ALLOWED_HOSTS") -> set[str]:
     return hosts
 
 
-def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> tuple[bool, str]:
-    if not host or any(c in host for c in (" ", "/", "@", "\n", "\r")):
+def _is_prohibited_ip(ip_obj: ipaddress._BaseAddress) -> Optional[str]:
+    """Return reason string if IP is link-local, metadata, CGNAT, reserved, private, or mapped."""
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    if mapped is not None:
+        return _is_prohibited_ip(mapped)
+    if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified or ip_obj.is_reserved:
+        return f"Resolved IP {ip_obj} is link-local/restricted."
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in ipaddress.IPv4Network("100.64.0.0/10"):
+        return f"Resolved IP {ip_obj} is in carrier-grade NAT range (100.64.0.0/10)."
+    if ip_obj.is_loopback and os.environ.get("PIWD005_ALLOW_LOCAL", "1") == "0":
+        return "Localhost connections disabled (PIWD005_ALLOW_LOCAL=0)."
+    if ip_obj.is_private and not ip_obj.is_loopback:
+        return f"Private network IP {ip_obj} requires explicit allowlisting."
+    return None
+
+
+def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> Tuple[bool, str]:
+    """Validate host against metadata blocklist, private IP checks, and explicit allowlists."""
+    if not host or len(host) > 255 or any(c in host for c in (" ", "/", "@", "\n", "\r", "\t")):
         return False, "Security Block: Invalid hostname."
-    hl = host.lower()
-    if hl in ("169.254.169.254", "metadata.google.internal", "0.0.0.0"):
-        return False, f"Security Block: Host '{host}' is blocked (metadata/unspecified)."
+    hl = host.lower().rstrip(".")
+    if hl in ("169.254.169.254", "metadata.google.internal", "metadata", "0.0.0.0") or hl.endswith(".internal"):
+        if hl not in _allowed_hosts(allowlist_env):
+            return False, f"Security Block: Host '{host}' is blocked (metadata/internal)."
     if default_local and _is_local_host(hl) and os.environ.get("PIWD005_ALLOW_LOCAL", "1") != "0":
         return True, host
     if hl in _allowed_hosts(allowlist_env):
@@ -160,24 +354,27 @@ def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", defau
     try:
         infos = socket.getaddrinfo(host, None)
         for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
-                return False, f"Security Block: Resolved IP {ip} is link-local/restricted."
-            if ip.is_loopback and os.environ.get("PIWD005_ALLOW_LOCAL", "1") == "0":
-                return False, "Security Block: Localhost connections disabled (PIWD005_ALLOW_LOCAL=0)."
-            if ip.is_private and not ip.is_loopback:
-                return False, f"Security Block: Private network IP {ip} requires explicit allowlisting in {allowlist_env}."
+            ip_str = info[4][0].split("%", 1)[0]
+            ip = ipaddress.ip_address(ip_str)
+            reason = _is_prohibited_ip(ip)
+            if reason:
+                return False, f"Security Block: {reason} ({allowlist_env})."
     except socket.gaierror:
         return False, f"Security Block: Could not resolve host '{host}'."
     return True, host
 
 
-def validate_url(url: str, for_credentials: bool = False) -> tuple[bool, str]:
+def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:
+    """Validate URL scheme, length, host, and TLS requirements for credential submission."""
+    if not url or len(url) > MAX_URL_LEN:
+        return False, f"Security Block: URL missing or exceeds {MAX_URL_LEN} characters."
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         return False, f"Security Block: URL scheme '{parsed.scheme}' is not allowed (only http/https)."
     if not parsed.hostname:
         return False, "Security Block: URL missing hostname."
+    if parsed.username or parsed.password:
+        return False, "Security Block: Embedded URL userinfo credentials are not permitted."
 
     host = parsed.hostname.lower()
     if for_credentials:
@@ -187,9 +384,83 @@ def validate_url(url: str, for_credentials: bool = False) -> tuple[bool, str]:
             return False, f"Security Block: Refusing to submit credentials to unapproved host '{host}'. Set PIWD005_ODOO_HOSTS to allow."
         if not is_local and parsed.scheme != "https":
             return False, "Security Block: Remote credential submission requires HTTPS."
+        ok_cred_host, msg_cred_host = validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS", default_local=True)
+        if not ok_cred_host:
+            return False, msg_cred_host
         return True, url
 
     ok, msg = validate_host(host, default_local=True)
     if not ok:
         return False, msg
     return True, url
+
+
+class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Custom urllib redirect handler that revalidates every redirect destination via validate_url."""
+
+    def __init__(self, for_credentials: bool = False):
+        self.for_credentials = for_credentials
+        self.hops = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.hops += 1
+        if self.hops > MAX_REDIRECTS:
+            raise urllib.error.URLError(f"Security Block: Exceeded max redirect limit ({MAX_REDIRECTS}).")
+        ok, err_or_url = validate_url(newurl, for_credentials=self.for_credentials)
+        if not ok:
+            raise urllib.error.URLError(err_or_url)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def safe_http_request(
+    url: str,
+    method: str = "GET",
+    headers: Optional[Dict[str, str]] = None,
+    data: Optional[str] = None,
+    timeout: int = 15,
+    max_bytes: int = MAX_HTTP_BYTES,
+    allow_mutating: bool = False,
+) -> Tuple[int, Dict[str, str], str]:
+    """Perform SSRF-validated, redirect-checked, byte-bounded HTTP request."""
+    ok_url, url_msg = validate_url(url)
+    if not ok_url:
+        raise ValueError(url_msg)
+
+    eff_method = (method or "GET").upper()
+    if eff_method not in ("GET", "HEAD", "OPTIONS") and not (
+        allow_mutating or os.environ.get("PIWD005_ALLOW_MUTATING_HTTP") == "1"
+    ):
+        raise PermissionError(
+            f"Safety Block: Mutating HTTP method '{eff_method}' is blocked by default. "
+            "Pass allow_mutating=True or set PIWD005_ALLOW_MUTATING_HTTP=1."
+        )
+
+    eff_headers = headers or {"User-Agent": "SuperAI-Verifier/1.0", "Accept": "application/json"}
+    req_data = data.encode("utf-8") if data else None
+    req = urllib.request.Request(url, data=req_data, headers=eff_headers, method=eff_method)
+    opener = urllib.request.build_opener(_ValidatingRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
+        raw = resp.read(max_bytes)
+        text = raw.decode("utf-8", errors="replace")
+        return resp.status, dict(resp.headers), text
+
+
+def install_playwright_egress_guard(context, allowed_netloc: Optional[str] = None) -> None:
+    """Block browser navigations, redirects, and subresource requests to unauthorized/private destinations."""
+
+    def _route_handler(route):
+        req_url = route.request.url
+        if req_url.startswith(("data:", "blob:", "about:")):
+            route.continue_()
+            return
+        ok, _ = validate_url(req_url, for_credentials=False)
+        if not ok:
+            route.abort("blockedbyclient")
+            return
+        if allowed_netloc and route.request.is_navigation_request():
+            if urlparse(req_url).netloc != allowed_netloc:
+                route.abort("blockedbyclient")
+                return
+        route.continue_()
+
+    context.route("**/*", _route_handler)

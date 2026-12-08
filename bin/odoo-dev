@@ -60,8 +60,8 @@ def main():
     p_inspect.add_argument("--db", required=True, help="Database name")
     p_inspect.add_argument("--host", default="localhost", help="Host (default: localhost)")
     p_inspect.add_argument("--port", type=int, default=8069, help="Port (default: 8069)")
-    p_inspect.add_argument("--user", default="admin", help="User (default: admin)")
-    p_inspect.add_argument("--password", default="admin", help="Password (default: admin)")
+    p_inspect.add_argument("--user", default=None, help="User (or set ODOO_UAT_USER)")
+    p_inspect.add_argument("--password", default=None, help="Password (or set ODOO_UAT_PASSWORD)")
 
     # 7. read
     p_read = subparsers.add_parser("read", help="Read/parse business files (PDF specs, Excel sheets, Word docs, CSVs, image metadata)")
@@ -79,8 +79,8 @@ def main():
     # 9. screenshot
     p_shot = subparsers.add_parser("screenshot", help="Capture full-page screenshot of an Odoo page and check for crashes")
     p_shot.add_argument("--url", default="http://localhost:8069", help="Base URL (default: http://localhost:8069)")
-    p_shot.add_argument("--login", default="admin", help="Login (default: admin)")
-    p_shot.add_argument("--password", default="admin", help="Password (default: admin)")
+    p_shot.add_argument("--login", default=None, help="Login (or set ODOO_UAT_USER)")
+    p_shot.add_argument("--password", default=None, help="Password (or set ODOO_UAT_PASSWORD)")
     p_shot.add_argument("--db", default=None, help="Database name")
     p_shot.add_argument("--action-url", default=None, help="Target action path or hash (e.g. /web#action=...)")
     p_shot.add_argument("--output", default=None, help="Screenshot destination path")
@@ -117,9 +117,9 @@ def main():
     p_doc.add_argument("--rpc-port", type=int, default=8069, help="Odoo JSON-RPC port (default: 8069)")
 
     # 16. docgen
-    p_dg = subparsers.add_parser("docgen", help="Auto-generate technical markdown documentation (README.md) for a module")
+    p_dg = subparsers.add_parser("docgen", help="Auto-generate technical markdown documentation for a module")
     p_dg.add_argument("path", help="Path to Odoo addon module directory")
-    p_dg.add_argument("--output", default=None, help="Output markdown path (default: <path>/README.md)")
+    p_dg.add_argument("--output", default=None, help="Output markdown path (default: <path>/DOCGEN_README.md)")
 
     # 17. test-gen
     p_tg = subparsers.add_parser("test-gen", help="Auto-generate production-grade TransactionCase unit tests for a model")
@@ -141,8 +141,8 @@ def main():
     p_ur.add_argument("path", default=".", nargs="?", help="Path to Odoo addon module folder")
     p_ur.add_argument("--url", default=None, help="Odoo base URL (auto-discovered if omitted)")
     p_ur.add_argument("--db", default=None, help="Database name (auto-discovered if omitted)")
-    p_ur.add_argument("--login", default="admin", help="Odoo login (default: admin)")
-    p_ur.add_argument("--password", default="admin", help="Odoo password (default: admin)")
+    p_ur.add_argument("--login", default=None, help="Odoo login (or set ODOO_UAT_USER)")
+    p_ur.add_argument("--password", default=None, help="Odoo password (or set ODOO_UAT_PASSWORD)")
     p_ur.add_argument("--app", default=None, help="App switcher label override")
     p_ur.add_argument("--out", default=None, help="Output .docx path")
     p_ur.add_argument("--work-dir", default=None, help="Scratch directory for shots and JSON")

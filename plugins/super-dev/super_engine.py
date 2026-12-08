@@ -287,43 +287,44 @@ class SecurityVisitor(ast.NodeVisitor):
 
 
 def super_sec_audit(target_path: str) -> str:
-    """Universal Static Application Security Testing (SAST) auditor.
+    """Static Application Security Testing (SAST) heuristic & Python AST auditor.
 
-    Scans Python, JavaScript, TypeScript, Go, and SQL files for OWASP Top 10 vulnerabilities,
-    SQL injection, code injection, hardcoded secrets, weak crypto, and unescaped inputs.
+    Scans Python (AST), JS/TS, PHP, SQL, and config files for common OWASP patterns
+    and secret signatures. Reports scan coverage and parse/read errors transparently.
     """
-    if not os.path.exists(target_path):
-        return f"Error: Target path '{target_path}' does not exist."
+    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    target_path = target_or_err
 
     files_to_scan = []
     if os.path.isdir(target_path):
-        for root, _, files in os.walk(target_path):
-            if any(skip in root for skip in (".git", "node_modules", ".venv", "__pycache__", "dist", "build")):
-                continue
+        for root, dirs, files in os.walk(target_path):
+            dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build")]
             for f in files:
-                if f.endswith((".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".sql", ".php", ".phtml", ".env", ".json", ".yaml", ".yml")):
+                if f.endswith((".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".sql", ".php", ".phtml", ".json", ".yaml", ".yml")):
                     files_to_scan.append(os.path.join(root, f))
     else:
         files_to_scan.append(target_path)
 
     findings = []
+    scan_errors = []
+    files_scanned = 0
+    files_skipped = 0
 
-    # Regex patterns for secret detection
     SECRET_PATTERNS = [
-        (re.compile(r"""(?:api[_-]?key|secret|token|password|auth[_-]?token)\s*[:=]\s*['"][A-Za-z0-9_\-\.]{12,}['"]""", re.IGNORECASE), "Exposed Secret / API Key"),
-        (re.compile(r"""-----BEGIN (?:RSA )?PRIVATE KEY-----"""), "Hardcoded Private Key"),
-        (re.compile(r"""ghp_[A-Za-z0-9]{36}"""), "GitHub Personal Access Token"),
+        (re.compile(r"""(?:api[_-]?key|secret|token|password|auth[_-]?token|jwt[_-]?secret|client[_-]?secret)\s*[:=]\s*['"][A-Za-z0-9_\-\.]{12,}['"]""", re.IGNORECASE), "Exposed Secret / API Key"),
+        (re.compile(r"""-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"""), "Hardcoded Private Key"),
+        (re.compile(r"""ghp_[A-Za-z0-9]{20,}"""), "GitHub Personal Access Token"),
         (re.compile(r"""AKIA[0-9A-Z]{16}"""), "AWS Access Key ID"),
     ]
 
-    # Regex patterns for JS/TS vulnerabilities
     JS_VULN_PATTERNS = [
         (re.compile(r"""dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:"""), "HIGH", "XSS Risk", "Use of dangerouslySetInnerHTML without verified DOMPurify sanitization."),
         (re.compile(r"""\bdocument\.write\s*\("""), "HIGH", "XSS Risk", "Use of document.write() can introduce DOM-based XSS."),
         (re.compile(r"""\binnerHTML\s*=\s*`.*?\$\{.*?\}"""), "HIGH", "DOM XSS", "Dynamic template interpolation into innerHTML. Use textContent or React safe binding."),
     ]
 
-    # Regex patterns for PHP / Laravel / CodeIgniter vulnerabilities
     PHP_VULN_PATTERNS = [
         (re.compile(r"""\$this->db->query\s*\(\s*["'].*?\$[a-zA-Z_].*?["']\s*\)"""), "CRITICAL", "CodeIgniter SQL Injection", "Raw string interpolation in $this->db->query(). Use Query Builder or bound parameters: $this->db->query($sql, array($val))."),
         (re.compile(r"""(?:DB::raw|whereRaw|havingRaw|orderByRaw|selectRaw)\s*\(\s*["'].*?\$[a-zA-Z_].*?["']\s*\)"""), "CRITICAL", "Laravel SQL Injection", "Raw variable interpolation in DB::raw() or whereRaw(). Use parameter bindings: whereRaw('... = ?', [$val])."),
@@ -334,61 +335,66 @@ def super_sec_audit(target_path: str) -> str:
 
     for file_path in files_to_scan:
         rel_path = os.path.relpath(file_path, target_path) if os.path.isdir(target_path) else os.path.basename(file_path)
-        
+        ok_read, content_or_err = security_guard.read_bounded_text(file_path)
+        if not ok_read:
+            files_skipped += 1
+            scan_errors.append(f"{rel_path}: {content_or_err}")
+            continue
+
+        files_scanned += 1
+        content = content_or_err
+
         # 1. Python AST Scan
         if file_path.endswith(".py"):
             try:
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                    content = f.read()
                 tree = ast.parse(content, filename=file_path)
                 visitor = SecurityVisitor(rel_path)
                 visitor.visit(tree)
                 for finding in visitor.findings:
                     findings.append(f"[{finding['severity']}] {rel_path}:{finding['line']} - {finding['type']}: {finding['message']}")
-            except SyntaxError:
-                pass
-            except Exception:
-                pass
+            except SyntaxError as exc:
+                scan_errors.append(f"{rel_path}: SyntaxError line {exc.lineno}")
+            except Exception as exc:
+                scan_errors.append(f"{rel_path}: AST parse error ({exc})")
 
-        # 2. Generic Text / Secret / JS / PHP Scan
-        try:
-            with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                lines = f.readlines()
-            for line_no, line in enumerate(lines, start=1):
-                # Secret check (skip test files)
-                if not any(t in rel_path.lower() for t in ("test", "fixture", "mock", "example")):
-                    for pat, desc in SECRET_PATTERNS:
-                        if pat.search(line):
-                            findings.append(f"[CRITICAL] {rel_path}:{line_no} - {desc}: Potential hardcoded secret detected. Move to environment variable.")
-                            break
+        # 2. Text / Secret / JS / PHP Pattern Scan
+        is_test_fixture = any(t in rel_path.lower() for t in ("test", "fixture", "mock", "example"))
+        for line_no, line in enumerate(content.splitlines(), start=1):
+            for pat, desc in SECRET_PATTERNS:
+                if pat.search(line):
+                    sev = "LOW/TEST-FIXTURE" if is_test_fixture else "CRITICAL"
+                    findings.append(f"[{sev}] {rel_path}:{line_no} - {desc}: Potential hardcoded secret pattern detected. Verify and move real secrets to environment variables.")
+                    break
 
-                # JS/TS checks
-                if file_path.endswith((".js", ".jsx", ".ts", ".tsx")):
-                    for pat, sev, vtype, msg in JS_VULN_PATTERNS:
-                        if pat.search(line):
-                            findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
+            if file_path.endswith((".js", ".jsx", ".ts", ".tsx")):
+                for pat, sev, vtype, msg in JS_VULN_PATTERNS:
+                    if pat.search(line):
+                        findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
 
-                # PHP / CodeIgniter / Laravel checks
-                if file_path.endswith((".php", ".phtml", ".blade.php")):
-                    for pat, sev, vtype, msg in PHP_VULN_PATTERNS:
-                        if pat.search(line):
-                            findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
-        except Exception:
-            continue
+            if file_path.endswith((".php", ".phtml", ".blade.php")):
+                for pat, sev, vtype, msg in PHP_VULN_PATTERNS:
+                    if pat.search(line):
+                        findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
 
     report = [
         "==================================================",
-        "🛡️ UNIVERSAL SAST & SECURITY AUDIT REPORT",
+        "🛡️ STATIC & AST SECURITY AUDIT REPORT",
         "==================================================",
-        f"Scanned: {len(files_to_scan)} file(s) under '{target_path}'",
+        f"Discovered: {len(files_to_scan)} | Scanned: {files_scanned} | Skipped/Errors: {len(scan_errors)} under '{target_path}'",
     ]
+    if scan_errors:
+        report.append(f"⚠ Scan Warnings/Errors ({len(scan_errors)}):")
+        for se in scan_errors[:10]:
+            report.append(f"  - {se}")
     if findings:
-        report.append(f"Vulnerabilities Detected: {len(findings)}\n")
+        report.append(f"Findings Detected: {len(findings)}\n")
         report.extend(findings)
-        report.append("\n⛔ SECURITY VERDICT: ACTION REQUIRED - Fix identified vulnerabilities before deployment.")
+        report.append("\n⛔ SECURITY VERDICT: ACTION REQUIRED - Review and fix identified findings before deployment.")
+    elif scan_errors:
+        report.append(f"\n⚠️ SECURITY VERDICT: INCOMPLETE ({len(scan_errors)} file(s) failed to scan/parse)")
     else:
-        report.append("✅ SECURITY VERDICT: 0 VULNERABILITIES DETECTED")
-        report.append("Code passed universal security analysis cleanly.")
+        report.append("✅ SECURITY VERDICT: NO ISSUES DETECTED BY ENABLED STATIC CHECKS")
+        report.append("Note: Static/AST pattern checks do not replace full data-flow SAST or manual security review.")
     report.append("==================================================")
 
     return "\n".join(report)
@@ -415,6 +421,7 @@ def super_web_capture(
     ok_url, url_msg = security_guard.validate_url(url)
     if not ok_url:
         return url_msg
+    wait_ms = max(0, min(int(wait_ms), 30000))
 
     viewports = {
         "desktop": {"width": 1920, "height": 1080},
@@ -424,9 +431,11 @@ def super_web_capture(
     vp = viewports.get(viewport.lower(), viewports["desktop"])
 
     if not output:
-        tmp_shot = tempfile.NamedTemporaryFile(prefix=f"super_web_{viewport}_", suffix=".png", delete=False)
+        priv_dir = security_guard.get_private_tmp_dir()
+        tmp_shot = tempfile.NamedTemporaryFile(prefix=f"super_web_{viewport}_", suffix=".png", dir=str(priv_dir), delete=False)
         output = tmp_shot.name
         tmp_shot.close()
+        os.chmod(output, 0o600)
     else:
         ok_out, out_msg = security_guard.validate_write_path(output, screenshot_only=True)
         if not ok_out:
@@ -445,6 +454,7 @@ def super_web_capture(
                 device_scale_factor=2,
                 user_agent="Mozilla/5.0 (SuperAI-Inspector; Universal QA Engine)"
             )
+            security_guard.install_playwright_egress_guard(context)
             page = context.new_page()
 
             page.on("console", lambda msg: console_errors.append(f"[{msg.type}] {security_guard.redact_secrets(msg.text)}") if msg.type in ("error", "warning") else None)
@@ -488,8 +498,8 @@ def super_web_capture(
             for c_err in console_errors[:5]:
                 report.append(f"   - {c_err}")
 
-        if not is_wsod and not page_errors:
-            report.append("\n✅ VISUAL VERDICT: PAGE RENDERED SUCCESSFULLY")
+        if not is_wsod and not page_errors and not console_errors:
+            report.append("\n✅ VISUAL VERDICT: PAGE RENDERED WITHOUT ERRORS")
         else:
             report.append("\n⛔ VISUAL VERDICT: DEFECTS DETECTED")
         report.append("==================================================")
@@ -497,7 +507,7 @@ def super_web_capture(
         return "\n".join(report)
 
     except Exception as e:
-        return f"Error during web inspection of '{url}': {str(e)}"
+        return f"Error during web inspection of '{url}': {security_guard.redact_secrets(str(e))}"
 
 
 # ==============================================================================
@@ -512,26 +522,19 @@ def super_api_test(
     allow_mutating: bool = False,
 ) -> str:
     """Send an HTTP request to an API endpoint and measure status, response time, and JSON validity."""
-    ok_url, url_msg = security_guard.validate_url(url)
-    if not ok_url:
-        return url_msg
-
     eff_method = (method or "GET").upper()
-    if eff_method not in ("GET", "HEAD", "OPTIONS") and not (allow_mutating or os.environ.get("PIWD005_ALLOW_MUTATING_HTTP") == "1"):
-        return f"Safety Block: Mutating HTTP method '{eff_method}' is blocked by default. Pass allow_mutating=True or set PIWD005_ALLOW_MUTATING_HTTP=1."
-
-    if not headers:
-        headers = {"User-Agent": "SuperAI-API-Tester/1.0", "Accept": "application/json"}
-
-    req_data = data.encode("utf-8") if data else None
-    req = urllib.request.Request(url, data=req_data, headers=headers, method=eff_method)
-
     start_time = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            latency_ms = (time.time() - start_time) * 1000
-            status = resp.status
-            raw_body = resp.read().decode("utf-8", errors="ignore")
+        status, _, raw_body = security_guard.safe_http_request(
+            url=url,
+            method=eff_method,
+            headers=headers,
+            data=data,
+            timeout=15,
+            max_bytes=security_guard.MAX_HTTP_BYTES,
+            allow_mutating=allow_mutating,
+        )
+        latency_ms = (time.time() - start_time) * 1000
 
         is_json = False
         try:
@@ -556,6 +559,8 @@ def super_api_test(
         ]
         return "\n".join(report)
 
+    except (ValueError, PermissionError) as sec_err:
+        return str(sec_err)
     except urllib.error.HTTPError as e:
         latency_ms = (time.time() - start_time) * 1000
         return f"HTTP Error {e.code}: {security_guard.redact_secrets(str(e.reason))} (Latency: {latency_ms:.2f} ms)"
@@ -704,7 +709,7 @@ class {clean_name}Action
     public function execute(array $payload): mixed
     {{
         return DB::transaction(function () use ($payload) {{
-            Log::info('{clean_name}Action initiated', ['payload' => $payload]);
+            Log::info('{clean_name}Action initiated', ['payload_keys' => array_keys($payload)]);
 
             // TODO: Implement domain logic with zero N+1 queries
             $result = true;
@@ -725,14 +730,14 @@ use Illuminate\\Foundation\\Http\\FormRequest;
 
 /**
  * {clean_name}Request
- * Strictly validated form request with policy authorization and type casting.
+ * Strictly validated form request with deny-by-default policy authorization.
  */
 class {clean_name}Request extends FormRequest
 {{
     public function authorize(): bool
     {{
-        // Enforce server-side authorization:
-        return true;
+        // Deny-by-default server-side authorization; bind to your domain Policy/Gate:
+        return $this->user()?->can('create', \\App\\Models\\{clean_name}::class) ?? false;
     }}
 
     public function rules(): array
@@ -796,7 +801,8 @@ class {clean_name} extends Model
 {{
     use HasFactory, SoftDeletes;
 
-    protected $table = '{clean_name.lower()}s';
+    // Eloquent resolves table name via Str::pluralStudly(); set protected $table explicitly if non-standard.
+    // protected $table = '...';
 
     protected $fillable = [
         // 'title',
@@ -1053,8 +1059,11 @@ def super_discover(target_path: str = ".") -> str:
 
 
 def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
-    """Run deterministic SAST + stack-native syntax/test verification in one command."""
-    root = os.path.abspath(target_path)
+    """Run static SAST/AST + stack-native syntax/test verification in one command."""
+    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     info = json.loads(super_discover(root))
     lines = [
         "==================================================",
@@ -1064,56 +1073,55 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     ]
     failed = False
 
-    # 1. Universal SAST
+    # 1. Static/AST SAST
     sec_out = super_sec_audit(root)
     lines.append("\n[1] SAST Security Audit:")
     lines.append(sec_out)
-    if "⛔" in sec_out or "CRITICAL" in sec_out or "HIGH" in sec_out:
+    if "⛔" in sec_out or "CRITICAL" in sec_out or "HIGH" in sec_out or "INCOMPLETE" in sec_out:
         failed = True
 
-    # 2. PHP syntax check if PHP files exist
+    # 2. PHP syntax check (full scan up to 5000 files, reporting coverage)
     php_files = []
     for cur, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in ("vendor", "node_modules", ".git")]
         for fn in files:
             if fn.endswith(".php"):
                 php_files.append(os.path.join(cur, fn))
-        if len(php_files) >= 50:
-            break
-    if php_files and shutil.which("php"):
+    max_scan = 5000
+    php_checked = php_files[:max_scan]
+    if php_checked and shutil.which("php"):
         php_errs = []
-        for pf in php_files[:50]:
+        for pf in php_checked:
             r = subprocess.run(["php", "-l", pf], capture_output=True, text=True, timeout=10)
             if r.returncode != 0:
                 php_errs.append(r.stderr.strip() or r.stdout.strip())
         if php_errs:
             failed = True
-            lines.append(f"\n[2] PHP Syntax Check: FAIL ({len(php_errs)} errors)\n - " + "\n - ".join(php_errs[:5]))
+            lines.append(f"\n[2] PHP Syntax Check: FAIL ({len(php_errs)} errors in {len(php_checked)}/{len(php_files)} files)\n - " + "\n - ".join(php_errs[:5]))
         else:
-            lines.append(f"\n[2] PHP Syntax Check: PASS ({len(php_files[:50])} files)")
+            lines.append(f"\n[2] PHP Syntax Check: PASS ({len(php_checked)}/{len(php_files)} files)")
 
-    # 3. Python compile check if Python files exist
+    # 3. Python compile check (full scan up to 5000 files, reporting coverage)
     py_files = []
     for cur, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in ("venv", ".venv", "node_modules", ".git", "__pycache__")]
         for fn in files:
             if fn.endswith(".py"):
                 py_files.append(os.path.join(cur, fn))
-        if len(py_files) >= 50:
-            break
-    if py_files:
+    py_checked = py_files[:max_scan]
+    if py_checked:
         import py_compile
         py_errs = []
-        for pyf in py_files[:50]:
+        for pyf in py_checked:
             try:
                 py_compile.compile(pyf, doraise=True)
             except py_compile.PyCompileError as e:
                 py_errs.append(str(e))
         if py_errs:
             failed = True
-            lines.append(f"\n[3] Python Compile Check: FAIL ({len(py_errs)} errors)\n - " + "\n - ".join(py_errs[:5]))
+            lines.append(f"\n[3] Python Compile Check: FAIL ({len(py_errs)} errors in {len(py_checked)}/{len(py_files)} files)\n - " + "\n - ".join(py_errs[:5]))
         else:
-            lines.append(f"\n[3] Python Compile Check: PASS ({len(py_files[:50])} files)")
+            lines.append(f"\n[3] Python Compile Check: PASS ({len(py_checked)}/{len(py_files)} files)")
 
     # 4. Optional native linters when installed on host (graceful skip if absent)
     linter_notes: List[str] = []
@@ -1134,8 +1142,13 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     if linter_notes:
         lines.append("\n[4] Native Linters:\n - " + "\n - ".join(linter_notes))
 
-    # 5. Optional native test / typecheck runner
+    # 5. Optional native test / typecheck runner (uses minimal scrubbed env)
     if run_tests:
+        safe_env = {
+            k: os.environ[k]
+            for k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR")
+            if k in os.environ
+        }
         test_cmds = []
         if os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
             test_cmds.append(["npx", "--no-install", "tsc", "--noEmit"])
@@ -1148,7 +1161,7 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
 
         for cmd in test_cmds:
             try:
-                tr = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
+                tr = subprocess.run(cmd, cwd=root, env=safe_env, capture_output=True, text=True, timeout=120)
                 status = "PASS" if tr.returncode == 0 else "FAIL"
                 if tr.returncode != 0:
                     failed = True
@@ -1156,7 +1169,7 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
                 lines.append(f"\n[5] Native Test ({' '.join(cmd)}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
             except Exception as exc:
                 failed = True
-                lines.append(f"\n[5] Native Test ({' '.join(cmd)}): ERROR ({exc})")
+                lines.append(f"\n[5] Native Test ({' '.join(cmd)}): ERROR ({security_guard.redact_secrets(str(exc))})")
 
     lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
     lines.append("==================================================")
@@ -1171,6 +1184,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
     ok_url, url_msg = security_guard.validate_url(url)
     if not ok_url:
         return url_msg
+    wait_ms = max(0, min(int(wait_ms), 30000))
 
     if out_docx:
         ok_doc, doc_msg = security_guard.validate_write_path(out_docx)
@@ -1178,13 +1192,14 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
             return doc_msg
         out_docx = doc_msg
 
-    work_shot_dir = shot_dir or tempfile.mkdtemp(prefix="super_audit_")
     if shot_dir:
         ok_sd, sd_msg = security_guard.validate_write_path(shot_dir, screenshot_only=True)
         if not ok_sd:
             return sd_msg
         work_shot_dir = sd_msg
         os.makedirs(work_shot_dir, exist_ok=True)
+    else:
+        work_shot_dir = tempfile.mkdtemp(prefix="super_audit_", dir=str(security_guard.get_private_tmp_dir()))
 
     viewports = [
         ("Desktop", 1440, 900, os.path.join(work_shot_dir, "super_audit_desktop.png")),
@@ -1204,6 +1219,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
             browser = p.chromium.launch(headless=True)
             for label, w, h, shot_path in viewports:
                 context = browser.new_context(viewport={"width": w, "height": h})
+                security_guard.install_playwright_egress_guard(context)
                 page = context.new_page()
                 page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {security_guard.redact_secrets(str(err))}"))
                 page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {security_guard.redact_secrets(msg.text)}") if msg.type == "error" else None)
@@ -1250,7 +1266,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
     except Exception as exc:
         return f"Error during multi-viewport web audit of '{url}': {security_guard.redact_secrets(str(exc))}"
 
-    if page_errors or http_5xx:
+    if page_errors or http_5xx or console_errors or broken_assets or a11y_issues:
         any_fail = True
 
     if out_docx:
@@ -1264,7 +1280,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
         from odoo_docx_builder import UATDocxReport
 
         verdict = "FAIL" if any_fail else "PASS"
-        rep = UATDocxReport("Universal Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
+        rep = UATDocxReport("Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
         rep.add_heading("1. Viewport, Timing & Overflow Checks")
         rep.add_table(
             ["Viewport", "Status", "Metrics"],
@@ -1272,7 +1288,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
             [2.0, 1.0, 4.2],
             status_col=1,
         )
-        rep.add_heading("2. Runtime, Asset & Accessibility (WCAG) Checks")
+        rep.add_heading("2. Runtime, Asset & Automated A11y Screening (not full WCAG certification)")
         rep.add_table(
             ["Category", "Count", "Details"],
             [
@@ -1280,7 +1296,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
                 ["Console Errors", str(len(console_errors)), "; ".join(console_errors[:3]) or "None"],
                 ["HTTP 5xx Responses", str(len(http_5xx)), "; ".join(http_5xx[:3]) or "None"],
                 ["Broken 4xx Assets", str(len(broken_assets)), "; ".join(broken_assets[:3]) or "None"],
-                ["WCAG A11y Warnings", str(len(a11y_issues)), "; ".join(a11y_issues) or "None"],
+                ["A11y Screening Warnings", str(len(a11y_issues)), "; ".join(a11y_issues) or "None"],
             ],
             [2.0, 0.9, 4.3],
         )
@@ -1300,8 +1316,11 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
 
 
 def super_git_audit(target_path: str = ".") -> str:
-    """Scan git diff and untracked files for secrets, debug leftovers, conflict markers, and unsafe patterns."""
-    root = os.path.abspath(target_path)
+    """Scan unstaged/staged git diffs and untracked files for secrets, debug leftovers, conflict markers, and unsafe patterns."""
+    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     if not shutil.which("git"):
         return "Error: git is not installed."
 
@@ -1309,10 +1328,13 @@ def super_git_audit(target_path: str = ".") -> str:
     if st.returncode != 0:
         return f"Not a git repository: {root}"
 
-    diff = subprocess.run(["git", "-C", root, "diff", "-U0"], capture_output=True, text=True, timeout=20).stdout
+    unstaged = subprocess.run(["git", "-C", root, "diff", "-U0"], capture_output=True, text=True, timeout=20).stdout
+    staged = subprocess.run(["git", "-C", root, "diff", "--cached", "-U0"], capture_output=True, text=True, timeout=20).stdout
+    diff = unstaged + "\n" + staged
+
     patterns = [
         ("CRITICAL", "Conflict Marker", re.compile(r"^\+.*(?:<<<<<<<|=======|>>>>>>>)")),
-        ("CRITICAL", "Hardcoded Secret", re.compile(r"^\+.*(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|password\s*=\s*['\"][^'\"]{4,}['\"])", re.I)),
+        ("CRITICAL", "Hardcoded Secret", re.compile(r"^\+.*(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----|password\s*=\s*['\"][^'\"]{4,}['\"])", re.I)),
         ("HIGH", "Debug Leftover", re.compile(r"^\+.*\b(?:dd\(|var_dump\(|print_r\(|pdb\.set_trace\(|breakpoint\()")),
         ("MEDIUM", "Console Log", re.compile(r"^\+.*\bconsole\.log\(")),
         ("HIGH", "Dangerous Eval/Shell", re.compile(r"^\+.*(?:eval\(|shell\s*=\s*True)")),
@@ -1330,10 +1352,35 @@ def super_git_audit(target_path: str = ".") -> str:
                 snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security_guard.redact_secrets(line[1:].strip()[:120])
                 findings.append(f"[{sev}] {title} in {cur_file}: {snippet}")
 
+    # Also scan untracked file contents via bounded reads (skip sensitive key/.env files cleanly)
+    untracked_proc = subprocess.run(
+        ["git", "-C", root, "ls-files", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    for rel_u in untracked_proc.stdout.splitlines():
+        rel_u = rel_u.strip()
+        if not rel_u:
+            continue
+        full_u = os.path.join(root, rel_u)
+        if os.path.basename(rel_u).startswith(".env") and os.path.basename(rel_u) not in (".env.example", ".env.sample"):
+            findings.append(f"[HIGH] Untracked Environment File: {rel_u} (verify ignored in .gitignore)")
+            continue
+        ok_u, u_text = security_guard.read_bounded_text(full_u)
+        if not ok_u:
+            continue
+        for lno, raw_ln in enumerate(u_text.splitlines(), start=1):
+            prefixed = "+" + raw_ln
+            for sev, title, pat in patterns:
+                if pat.search(prefixed):
+                    snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security_guard.redact_secrets(raw_ln.strip()[:120])
+                    findings.append(f"[{sev}] {title} in untracked {rel_u}:{lno}: {snippet}")
+
     changed_cnt = len([ln for ln in st.stdout.splitlines() if ln.strip()])
     out = [
         "==================================================",
-        f"🔍 UNIVERSAL GIT PRE-REVIEW AUDIT: {os.path.basename(root)}",
+        f"🔍 GIT PRE-REVIEW AUDIT (Diff + Staged + Untracked): {os.path.basename(root)}",
         "==================================================",
         f"Changed/Untracked Files: {changed_cnt}",
     ]
@@ -1342,17 +1389,14 @@ def super_git_audit(target_path: str = ".") -> str:
         out.extend(f" - {f}" for f in findings[:25])
         out.append("VERDICT: FAIL")
     else:
-        out.append("✅ Zero secrets, conflict markers, or debug leftovers detected in diff.")
+        out.append("✅ Zero conflict markers, debug leftovers, or enabled secret signatures detected across diff/staged/untracked.")
         out.append("VERDICT: PASS")
     out.append("==================================================")
     return "\n".join(out)
 
 
 def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutating: bool = False) -> str:
-    """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx, latency, and JSON validity."""
-    import urllib.request
-    import urllib.error
-
+    """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints with redirect protection and byte limits."""
     ok_base, base_msg = security_guard.validate_url(base_url)
     if not ok_base:
         return base_msg
@@ -1375,8 +1419,13 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutati
                 targets.append(("GET", item if item.startswith("/") else f"/{item}"))
     else:
         try:
-            with urllib.request.urlopen(f"{base}/openapi.json", timeout=5) as resp:
-                spec = json.loads(resp.read().decode("utf-8", errors="replace"))
+            _, _, spec_text = security_guard.safe_http_request(
+                f"{base}/openapi.json",
+                method="GET",
+                timeout=5,
+                max_bytes=security_guard.MAX_HTTP_BYTES,
+            )
+            spec = json.loads(spec_text)
             for path_str, methods in spec.get("paths", {}).items():
                 if "get" in methods and "{" not in path_str:
                     targets.append(("GET", path_str))
@@ -1387,17 +1436,20 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutati
     any_5xx = False
     for method, path_str in targets[:25]:
         url = f"{base}{path_str}"
-        ok_u, u_msg = security_guard.validate_url(url)
-        if not ok_u:
-            any_5xx = True
-            results.append(f"[FAIL] {method} {path_str} -> {u_msg}")
-            continue
         t0 = time.time()
-        req = urllib.request.Request(url, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                ms = int((time.time() - t0) * 1000)
-                results.append(f"[PASS] {method} {path_str} -> HTTP {resp.status} ({ms}ms)")
+            status, _, _ = security_guard.safe_http_request(
+                url=url,
+                method=method,
+                timeout=10,
+                max_bytes=security_guard.MAX_HTTP_BYTES,
+                allow_mutating=allow_mut,
+            )
+            ms = int((time.time() - t0) * 1000)
+            results.append(f"[PASS] {method} {path_str} -> HTTP {status} ({ms}ms)")
+        except (ValueError, PermissionError) as sec_err:
+            any_5xx = True
+            results.append(f"[FAIL] {method} {path_str} -> {sec_err}")
         except urllib.error.HTTPError as e:
             ms = int((time.time() - t0) * 1000)
             tag = "FAIL" if e.code >= 500 else "INFO"
@@ -1412,7 +1464,7 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutati
 
 
 def super_db_check(target: str) -> str:
-    """Inspect a SQLite file or PostgreSQL DSN for missing FK indexes and lock contention."""
+    """Diagnostic read-only check of a SQLite file or PostgreSQL DSN for FK indexes and lock contention."""
     if os.path.isfile(target):
         ok_db, db_msg = security_guard.validate_read_path(target)
         if not ok_db:
@@ -1434,7 +1486,7 @@ def super_db_check(target: str) -> str:
                 if fk[3] not in idx_cols:
                     missing.append(f"{tbl}.{fk[3]}")
         conn.close()
-        return f"SQLite DB Check ({len(tables)} tables): " + (f"Unindexed FKs: {missing}" if missing else "PASS (all FKs indexed)")
+        return f"SQLite DB Diagnostic ({len(tables)} tables): " + (f"Unindexed FKs: {missing}" if missing else "PASS (all FKs indexed)")
 
     pg_host = None
     if target.startswith(("postgres://", "postgresql://")):
@@ -1460,29 +1512,36 @@ def super_db_check(target: str) -> str:
         )
         cur = conn.cursor()
         cur.execute("""
-            SELECT c.relname, a.attname
+            SELECT c.conrelid::regclass, string_agg(a.attname, ', ' ORDER BY k.ord)
             FROM pg_constraint co
             JOIN pg_class c ON c.oid = co.conrelid
-            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(co.conkey)
+            JOIN LATERAL unnest(co.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
             WHERE co.contype = 'f'
               AND NOT EXISTS (
                 SELECT 1 FROM pg_index i
-                WHERE i.indrelid = c.oid AND i.indkey[0] = a.attnum
+                WHERE i.indrelid = c.oid
+                  AND i.indisvalid
+                  AND (i.indkey::smallint[])[0:array_length(co.conkey, 1) - 1] = co.conkey
               )
+            GROUP BY co.oid, c.conrelid
             LIMIT 25;
         """)
-        unindexed = [f"{r[0]}.{r[1]}" for r in cur.fetchall()]
+        unindexed = [f"{r[0]}({r[1]})" for r in cur.fetchall()]
         cur.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock';")
         locks = cur.fetchone()[0]
         conn.close()
-        return f"PostgreSQL DB Check: locks={locks} | unindexed_fks={len(unindexed)} {unindexed[:10]}"
+        return f"PostgreSQL Read-Only Diagnostic (host={pg_host}): locks={locks} | unindexed_fks={len(unindexed)} {unindexed[:10]}"
     except Exception as exc:
-        return f"PostgreSQL connection error: {security_guard.redact_secrets(str(exc))}"
+        return f"PostgreSQL connection error (host={pg_host}): {security_guard.redact_secrets(str(exc))}"
 
 
 def super_context(target_path: str = ".") -> str:
-    """Zero-guesswork codebase cartographer: git state, stack, key entrypoints, and env key names (no secret values)."""
-    root = os.path.abspath(target_path)
+    """Zero-guesswork codebase cartographer: git state, stack, key entrypoints, and non-secret env template keys."""
+    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     disc = json.loads(super_discover(root))
     git_branch = None
     recent_commits: List[str] = []
@@ -1507,17 +1566,16 @@ def super_context(target_path: str = ".") -> str:
             break
 
     env_keys: List[str] = []
-    for ef in (".env.example", ".env"):
+    for ef in (".env.example", ".env.sample"):
         ep = os.path.join(root, ef)
-        if os.path.isfile(ep):
-            try:
-                with open(ep, "r", encoding="utf-8", errors="replace") as f:
-                    for ln in f:
-                        if "=" in ln and not ln.strip().startswith("#"):
-                            env_keys.append(ln.split("=", 1)[0].strip())
-                break
-            except OSError:
-                pass
+        ok_ep, ep_text = security_guard.read_bounded_text(ep)
+        if ok_ep:
+            for ln in ep_text.splitlines():
+                if "=" in ln and not ln.strip().startswith("#"):
+                    env_keys.append(ln.split("=", 1)[0].strip())
+            break
+    if os.path.isfile(os.path.join(root, ".env")) and not env_keys:
+        env_keys.append(".env present (not read per security policy)")
 
     return json.dumps(
         {
@@ -1608,14 +1666,10 @@ def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
 
     content = "\n".join(out) + "\n"
     if output_path:
-        ok_dst, dst_msg = security_guard.validate_write_path(dest, must_not_exist=True)
-        if not ok_dst:
-            return dst_msg
-        dest = dst_msg
-        os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(content)
-        return f"✓ Generated starter test suite at: {dest}\n\n{content}"
+        ok_wr, wr_msg = security_guard.atomic_write_text(dest, content, must_not_exist=True)
+        if not ok_wr:
+            return wr_msg
+        return f"✓ Generated starter test suite at: {wr_msg}\n\n{content}"
     return content
 
 
@@ -1625,8 +1679,11 @@ def super_audit_report(
     url: Optional[str] = None,
     run_tests: bool = False,
 ) -> str:
-    """Unified one-command Polyglot Engineering Audit & Executive .docx Report (Context + Verify + Ops + Git + Optional Web)."""
-    root = os.path.abspath(target_path)
+    """Unified Polyglot Engineering Audit & .docx Report (Context + Verify + Ops + Git + Optional Web Screening)."""
+    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     if out_docx:
         ok_doc, doc_msg = security_guard.validate_write_path(out_docx)
         if not ok_doc:
@@ -1637,7 +1694,7 @@ def super_audit_report(
     ver_out = super_verify(root, run_tests=run_tests)
     ops_out = super_ops_audit(root)
     git_out = super_git_audit(root)
-    shot_dir = tempfile.mkdtemp(prefix="super_audit_") if url else None
+    shot_dir = tempfile.mkdtemp(prefix="super_audit_", dir=str(security_guard.get_private_tmp_dir())) if url else None
     web_out = super_web_audit(url, shot_dir=shot_dir) if url else None
 
     ver_status = "FAIL" if "OVERALL VERIFY VERDICT: FAIL" in ver_out else "PASS"
@@ -1655,9 +1712,11 @@ def super_audit_report(
     if out_docx:
         dest = out_docx
     else:
-        tmp_doc = tempfile.NamedTemporaryFile(prefix=f"{os.path.basename(root)}_Audit_", suffix=".docx", delete=False)
+        priv_dir = security_guard.get_private_tmp_dir()
+        tmp_doc = tempfile.NamedTemporaryFile(prefix=f"{os.path.basename(root)}_Audit_", suffix=".docx", dir=str(priv_dir), delete=False)
         dest = tmp_doc.name
         tmp_doc.close()
+        os.chmod(dest, 0o600)
 
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     for sp in (
@@ -1759,9 +1818,6 @@ def super_diff_risk(target_path: str = ".") -> str:
 
 def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500) -> str:
     """Measure p50/p95/p99 HTTP latency and error rate against an endpoint."""
-    import urllib.request
-    import urllib.error
-
     ok_url, url_msg = security_guard.validate_url(url)
     if not ok_url:
         return url_msg
@@ -1773,12 +1829,11 @@ def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500
     for _ in range(n):
         t0 = time.time()
         try:
-            with urllib.request.urlopen(url, timeout=10) as resp:
-                _ = resp.read(1024)
-                ms = int((time.time() - t0) * 1000)
-                latencies.append(ms)
-                if resp.status >= 500:
-                    errors += 1
+            status, _, _ = security_guard.safe_http_request(url, method="GET", timeout=10, max_bytes=4096)
+            ms = int((time.time() - t0) * 1000)
+            latencies.append(ms)
+            if status >= 500:
+                errors += 1
         except Exception:
             latencies.append(int((time.time() - t0) * 1000))
             errors += 1

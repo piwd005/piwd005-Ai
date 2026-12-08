@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Private-Ai AI Developer Suite - 1-Click Complete Installer
-# Installs all skills, rules, odoo-dev plugin, MCP tools, and CLI to any machine
+# Private-Ai AI Developer Suite - Reproducible Safe Installer
+# Installs skills, rules, odoo-dev & super-dev plugins, MCP tools, and CLI
+# with isolated venv, backup-before-overwrite, and atomic JSON writes.
 # ==============================================================================
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUP_ROOT="$HOME/.local/share/piwd005-ai/backups/$(date +%Y%m%d_%H%M%S)"
+DRY_RUN=0
+if [ "${1:-}" = "--dry-run" ]; then
+    DRY_RUN=1
+    echo "[DRY-RUN] Previewing installation actions without modifying files."
+fi
+
+backup_if_exists() {
+    local target="$1"
+    if [ -e "$target" ] && [ ! -L "$target" ]; then
+        local rel="${target#$HOME/}"
+        local dest="$BACKUP_ROOT/$rel"
+        mkdir -p "$(dirname "$dest")"
+        cp -a "$target" "$dest"
+        echo "  ↳ Backed up existing $target -> $dest"
+    fi
+}
 
 echo "=========================================================="
 echo "🚀 Installing Private-Ai Developer Suite & AI Engineering Kit"
@@ -13,95 +31,84 @@ echo "=========================================================="
 
 # 1. Check Python 3
 if ! command -v python3 &>/dev/null; then
-    echo "❌ Error: python3 is not installed. Please install python3 first."
+    echo "❌ Error: python3 is not installed. Please install Python >= 3.10 first."
     exit 1
 fi
 echo "✓ Python 3 detected: $(python3 --version)"
 
-# 2. Install Required Python Libraries into an isolated venv (fallback to --user if venv unavailable)
+# 2. Install Required Python Libraries into an isolated venv (never bypass PEP 668 silently)
 echo ""
-echo "📦 Step 1: Installing Python Libraries (Odoo RPC, MCP, Document Readers, Linters)..."
+echo "📦 Step 1: Installing Python Libraries into Isolated Venv..."
 VENV_DIR="$HOME/.local/share/piwd005-ai/venv"
 VENV_PY="$VENV_DIR/bin/python3"
-if python3 -m venv "$VENV_DIR" 2>/dev/null; then
-    "$VENV_PY" -m pip install --upgrade pip >/dev/null 2>&1 || true
-    "$VENV_PY" -m pip install \
-        pylint-odoo \
-        odoorpc \
-        mcp \
-        pandas \
-        "openpyxl>=3.1.5" \
-        python-docx \
-        pypdf \
-        Pillow \
-        pytest \
-        coverage \
-        playwright \
-        psycopg2-binary
+
+if [ "$DRY_RUN" -eq 0 ]; then
+    if python3 -m venv "$VENV_DIR"; then
+        "$VENV_PY" -m pip install --upgrade pip >/dev/null 2>&1 || true
+        "$VENV_PY" -m pip install -r "$SCRIPT_DIR/requirements.txt"
+    elif [ "${PIWD005_ALLOW_SYSTEM_PIP:-0}" = "1" ]; then
+        VENV_PY="$(command -v python3)"
+        "$VENV_PY" -m pip install --user -r "$SCRIPT_DIR/requirements.txt"
+    else
+        echo "❌ Error: Unable to create isolated venv at $VENV_DIR (install python3-venv or set PIWD005_ALLOW_SYSTEM_PIP=1)."
+        exit 1
+    fi
+    echo "✓ Python libraries installed cleanly ($VENV_PY)."
 else
-    VENV_PY="$(command -v python3)"
-    "$VENV_PY" -m pip install --user \
-        pylint-odoo \
-        odoorpc \
-        mcp \
-        pandas \
-        "openpyxl>=3.1.5" \
-        python-docx \
-        pypdf \
-        Pillow \
-        pytest \
-        coverage \
-        playwright \
-        psycopg2-binary || \
-    "$VENV_PY" -m pip install --user --break-system-packages \
-        pylint-odoo \
-        odoorpc \
-        mcp \
-        pandas \
-        "openpyxl>=3.1.5" \
-        python-docx \
-        pypdf \
-        Pillow \
-        pytest \
-        coverage \
-        playwright \
-        psycopg2-binary
+    echo "[DRY-RUN] Would create/update venv at $VENV_DIR using $SCRIPT_DIR/requirements.txt"
 fi
 
-echo "✓ Python libraries installed successfully ($VENV_PY)."
-
-# Install Playwright browser binary
+# Install Playwright browser binary without masking errors
 echo "🌐 Installing Playwright Chromium browser binary for visual verification..."
-"$VENV_PY" -m playwright install chromium 2>/dev/null || true
-echo "✓ Chromium browser ready."
+if [ "$DRY_RUN" -eq 0 ]; then
+    if "$VENV_PY" -m playwright install chromium; then
+        echo "✓ Chromium browser installed cleanly."
+    else
+        echo "⚠ Warning: Playwright Chromium installation failed; browser tools may require manual 'playwright install chromium'."
+    fi
+fi
 
 # 3. Create Target Directories
 echo ""
 echo "📁 Step 2: Preparing Target Directories..."
-mkdir -p "$HOME/.gemini/config/skills"
-mkdir -p "$HOME/.gemini/config/plugins/odoo-dev"
-mkdir -p "$HOME/.gemini/config/plugins/super-dev"
-mkdir -p "$HOME/.gemini/antigravity/mcp/odoo-dev"
-mkdir -p "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev"
-mkdir -p "$HOME/.local/bin"
+if [ "$DRY_RUN" -eq 0 ]; then
+    mkdir -p "$HOME/.gemini/config/skills"
+    mkdir -p "$HOME/.gemini/config/plugins/odoo-dev"
+    mkdir -p "$HOME/.gemini/config/plugins/super-dev"
+    mkdir -p "$HOME/.gemini/antigravity/mcp/odoo-dev"
+    mkdir -p "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev"
+    mkdir -p "$HOME/.gemini/antigravity/mcp/super-dev"
+    mkdir -p "$HOME/.local/bin"
+fi
 
-# 4. Copy Skills (Global)
-echo "📂 Step 3: Installing All Global Skills (Universal Suite + Primacy Engineering Kit)..."
-cp -r "$SCRIPT_DIR/skills/"* "$HOME/.gemini/config/skills/"
-echo "✓ Skills installed in ~/.gemini/config/skills/"
+# 4. Copy Skills (with backup of pre-existing files)
+echo "📂 Step 3: Installing Global Skills (backing up existing targets if present)..."
+if [ "$DRY_RUN" -eq 0 ]; then
+    for skill_dir in "$SCRIPT_DIR/skills/"*; do
+        sname="$(basename "$skill_dir")"
+        backup_if_exists "$HOME/.gemini/config/skills/$sname"
+    done
+    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.gemini/config/skills/"
+    echo "✓ Skills installed in ~/.gemini/config/skills/"
+fi
 
 # 5. Copy Plugins (odoo-dev and super-dev)
 echo "🔌 Step 4: Installing Plugins & MCP Servers..."
-cp -r "$SCRIPT_DIR/plugins/odoo-dev/"* "$HOME/.gemini/config/plugins/odoo-dev/"
-chmod +x "$HOME/.gemini/config/plugins/odoo-dev/mcp_server.py"
-cp -r "$SCRIPT_DIR/plugins/super-dev/"* "$HOME/.gemini/config/plugins/super-dev/"
-chmod +x "$HOME/.gemini/config/plugins/super-dev/mcp_server.py"
-echo "✓ Plugins installed in ~/.gemini/config/plugins/"
+if [ "$DRY_RUN" -eq 0 ]; then
+    backup_if_exists "$HOME/.gemini/config/plugins/odoo-dev"
+    backup_if_exists "$HOME/.gemini/config/plugins/super-dev"
+    cp -r "$SCRIPT_DIR/plugins/odoo-dev/"* "$HOME/.gemini/config/plugins/odoo-dev/"
+    chmod +x "$HOME/.gemini/config/plugins/odoo-dev/mcp_server.py"
+    cp -r "$SCRIPT_DIR/plugins/super-dev/"* "$HOME/.gemini/config/plugins/super-dev/"
+    chmod +x "$HOME/.gemini/config/plugins/super-dev/mcp_server.py"
+    echo "✓ Plugins installed in ~/.gemini/config/plugins/"
+fi
 
-# 6. Configure Global MCP Servers (odoo-dev + super-dev)
-echo "⚙️ Step 5: Registering MCP Servers in ~/.gemini/config/mcp_config.json..."
+# 6. Configure Global MCP Servers atomically, preserving custom fields/env
+echo "⚙️ Step 5: Registering MCP Servers atomically in ~/.gemini/config/mcp_config.json..."
+if [ "$DRY_RUN" -eq 0 ]; then
 "$VENV_PY" -c "
-import json, os, shutil, sys, time
+import json, os, shutil, sys, tempfile, time
 
 cfg_path = os.path.expanduser('~/.gemini/config/mcp_config.json')
 os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
@@ -113,44 +120,66 @@ if os.path.exists(cfg_path):
             raw = f.read().strip()
             data = json.loads(raw) if raw else {}
     except json.JSONDecodeError as exc:
-        print(f'❌ Error: Existing {cfg_path} contains invalid JSON ({exc}). Aborting merge to avoid data loss.', file=sys.stderr)
+        print(f'❌ Error: Existing {cfg_path} contains invalid JSON ({exc}). Aborting merge.', file=sys.stderr)
         sys.exit(1)
+if not isinstance(data, dict):
+    print(f'❌ Error: Existing {cfg_path} root is not a JSON object. Aborting.', file=sys.stderr)
+    sys.exit(1)
+
 servers = data.setdefault('mcpServers', {})
 py_exec = sys.executable
-servers['odoo-dev'] = {
-    'command': py_exec,
-    'args': [os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py')]
-}
-servers['super-dev'] = {
-    'command': py_exec,
-    'args': [os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py')]
-}
-with open(cfg_path, 'w', encoding='utf-8') as f:
-    json.dump(data, f, indent=2)
+for name, srv_rel in (
+    ('odoo-dev', '~/.gemini/config/plugins/odoo-dev/mcp_server.py'),
+    ('super-dev', '~/.gemini/config/plugins/super-dev/mcp_server.py'),
+):
+    existing = servers.get(name) if isinstance(servers.get(name), dict) else {}
+    updated = dict(existing)
+    updated['command'] = py_exec
+    updated['args'] = [os.path.expanduser(srv_rel)]
+    servers[name] = updated
+
+payload = json.dumps(data, indent=2) + '\n'
+json.loads(payload)
+fd, tmp_path = tempfile.mkstemp(prefix='.mcp_cfg_', dir=os.path.dirname(cfg_path))
+try:
+    with os.fdopen(fd, 'w', encoding='utf-8') as tf:
+        tf.write(payload)
+        tf.flush()
+        os.fsync(tf.fileno())
+    os.replace(tmp_path, cfg_path)
+except Exception:
+    if os.path.exists(tmp_path):
+        os.unlink(tmp_path)
+    raise
 "
-echo "✓ Global MCP servers (odoo-dev + super-dev) registered."
+echo "✓ Global MCP servers (odoo-dev + super-dev) atomically registered."
+fi
 
 # 7. Install CLI tools
 echo "🛠 Step 6: Installing super-dev & odoo-dev CLI Utilities to ~/.local/bin/..."
-cp "$SCRIPT_DIR/bin/super-dev" "$HOME/.local/bin/super-dev"
-chmod +x "$HOME/.local/bin/super-dev"
-cp "$SCRIPT_DIR/bin/odoo-dev" "$HOME/.local/bin/odoo-dev"
-chmod +x "$HOME/.local/bin/odoo-dev"
+if [ "$DRY_RUN" -eq 0 ]; then
+    backup_if_exists "$HOME/.local/bin/super-dev"
+    backup_if_exists "$HOME/.local/bin/odoo-dev"
+    cp "$SCRIPT_DIR/bin/super-dev" "$HOME/.local/bin/super-dev"
+    chmod +x "$HOME/.local/bin/super-dev"
+    cp "$SCRIPT_DIR/bin/odoo-dev" "$HOME/.local/bin/odoo-dev"
+    chmod +x "$HOME/.local/bin/odoo-dev"
 
-# Ensure ~/.local/bin is in PATH in ~/.bashrc and ~/.zshrc if exists
-for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-    if [ -f "$rc" ]; then
-        if ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$rc" 2>/dev/null; then
-            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+        if [ -f "$rc" ]; then
+            if ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$rc" 2>/dev/null; then
+                echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
+            fi
         fi
-    fi
-done
-echo "✓ CLI tools installed at ~/.local/bin/"
+    done
+    echo "✓ CLI tools installed at ~/.local/bin/"
+fi
 
-# 8. Dump MCP tool schemas (odoo-dev + super-dev)
-echo "📋 Step 7: Generating MCP Tool Schemas..."
+# 8. Dump MCP tool schemas & validate pre-packaged schemas explicitly
+echo "📋 Step 7: Generating & Validating MCP Tool Schemas..."
+if [ "$DRY_RUN" -eq 0 ]; then
 "$VENV_PY" -c "
-import asyncio, importlib.util, json, os
+import asyncio, importlib.util, json, os, sys
 
 def load_mod(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -163,56 +192,66 @@ async def dump_schemas():
         (os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/odoo-dev'),
             os.path.expanduser('~/.gemini/antigravity/mcp/odoo-dev_odoo-dev'),
-        ]),
+        ], 16),
         (os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/super-dev'),
-        ]),
+        ], 17),
     ]
-    for srv_path, dirs in targets:
+    for srv_path, dirs, min_count in targets:
         mod = load_mod('mcp_srv', srv_path)
         tools = await mod.server.list_tools()
+        if len(tools) < min_count:
+            raise RuntimeError(f'{srv_path} registered {len(tools)} tools (expected >= {min_count})')
         for d in dirs:
             os.makedirs(d, exist_ok=True)
             for tool in tools:
                 t_dict = {'name': tool.name, 'description': tool.description, 'parameters': tool.input_schema}
-                with open(os.path.join(d, f'{tool.name}.json'), 'w') as f:
+                with open(os.path.join(d, f'{tool.name}.json'), 'w', encoding='utf-8') as f:
                     json.dump(t_dict, f, indent=2)
 
 try:
     asyncio.run(dump_schemas())
-    print('✓ Live schemas dynamically generated for odoo-dev & super-dev.')
+    print('✓ Live schemas dynamically generated and verified for odoo-dev & super-dev.')
 except Exception as e:
-    print(f'Notice: dynamic schema generation skipped ({e}), deploying pre-packaged schemas...')
+    print(f'⚠ Warning: live schema generation failed ({e}); verifying pre-packaged schemas...', file=sys.stderr)
 "
-
-# Copy pre-packaged schemas as fallback/assurance
 if [ -d "$SCRIPT_DIR/mcp-schemas" ]; then
-    cp -r "$SCRIPT_DIR/mcp-schemas/"*.json "$HOME/.gemini/antigravity/mcp/odoo-dev/" 2>/dev/null || true
-    cp -r "$SCRIPT_DIR/mcp-schemas/"*.json "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev/" 2>/dev/null || true
+    schema_count=$(find "$SCRIPT_DIR/mcp-schemas" -maxdepth 1 -name '*.json' | wc -l)
+    if [ "$schema_count" -eq 0 ]; then
+        echo "❌ Error: $SCRIPT_DIR/mcp-schemas exists but contains 0 .json files."
+        exit 1
+    fi
+    cp "$SCRIPT_DIR/mcp-schemas/"*.json "$HOME/.gemini/antigravity/mcp/odoo-dev/"
+    cp "$SCRIPT_DIR/mcp-schemas/"*.json "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev/"
+    echo "✓ Verified and synced $schema_count pre-packaged schema(s)."
 fi
-echo "✓ MCP tool schemas ready."
+fi
 
-# 9. Install Global Directives & Rules (Antigravity / Gemini + Codex + Claude Code)
-echo "📜 Step 8: Installing Global AI Directives & Rules..."
-cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
-cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
-mkdir -p "$HOME/.gemini/config/plugins/odoo-dev/rules"
-cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
+# 9. Install Global Directives & Rules with backups
+echo "📜 Step 8: Installing Global AI Directives & Rules (with backup)..."
+if [ "$DRY_RUN" -eq 0 ]; then
+    backup_if_exists "$HOME/.gemini/config/AGENTS.md"
+    backup_if_exists "$HOME/.gemini/GEMINI.md"
+    backup_if_exists "$HOME/.codex/AGENTS.md"
+    backup_if_exists "$HOME/.claude/CLAUDE.md"
 
-# Multi-client parity: Codex (~/.codex + ~/.agents/skills) and Claude Code (~/.claude)
-mkdir -p "$HOME/.agents/skills" "$HOME/.codex" "$HOME/.claude/skills"
-cp -r "$SCRIPT_DIR/skills/"* "$HOME/.agents/skills/"
-cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.codex/AGENTS.md"
-cp -r "$SCRIPT_DIR/skills/"* "$HOME/.claude/skills/"
-cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
+    cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
+    mkdir -p "$HOME/.gemini/config/plugins/odoo-dev/rules"
+    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
 
-echo "✓ Global rules and directives installed across Antigravity, Codex, and Claude Code."
+    mkdir -p "$HOME/.agents/skills" "$HOME/.codex" "$HOME/.claude/skills"
+    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.agents/skills/"
+    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.codex/AGENTS.md"
+    cp -r "$SCRIPT_DIR/skills/"* "$HOME/.claude/skills/"
+    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+    echo "✓ Global rules and directives installed cleanly across Antigravity, Codex, and Claude Code."
+fi
 
 echo ""
 echo "=========================================================="
-echo "🎉 SUCCESS: Private-Ai Suite is completely installed!"
+echo "🎉 SUCCESS: Private-Ai Suite installation completed!"
 echo "=========================================================="
+echo "Backups (if any pre-existing files existed): $BACKUP_ROOT"
 echo "To verify:"
 echo "  odoo-dev doctor && super-dev doctor"
-echo ""
-echo "Restart your AI assistant session to activate all skills globally."

@@ -29,16 +29,11 @@ server = MCPServer("odoo-dev")
 
 @server.tool()
 def odoo_pylint(path: str) -> str:
-    """Run pylint with pylint-odoo plugin on a target Python file or module directory.
-
-    Args:
-        path: Absolute path to the python file or addon folder.
-
-    Returns:
-        Structured string report of lint issues, security warnings, and guideline violations.
-    """
-    if not os.path.exists(path):
-        return f"Error: Path '{path}' does not exist."
+    """Run pylint with pylint-odoo plugin on an authorized Python file or module directory."""
+    ok_path, resolved_or_err = security_guard.validate_dir_or_file(path)
+    if not ok_path:
+        return resolved_or_err
+    path = resolved_or_err
 
     cmd = [
         sys.executable,
@@ -66,35 +61,41 @@ def odoo_pylint(path: str) -> str:
     except subprocess.TimeoutExpired:
         return "Error: Linting timed out after 120 seconds."
     except Exception as exc:
-        return f"Error running pylint: {str(exc)}"
+        return f"Error running pylint: {security_guard.redact_secrets(str(exc))}"
+
+
+def _resolve_contained_path(addon_root: str, rel_path: str) -> Optional[str]:
+    """Resolve a manifest relative path and verify it stays strictly inside canonical addon_root."""
+    from pathlib import Path
+    root = Path(addon_root).resolve()
+    raw = Path(addon_root) / rel_path
+    try:
+        resolved = raw.resolve()
+        if not resolved.is_relative_to(root):
+            return None
+        return str(resolved)
+    except OSError:
+        return None
 
 
 @server.tool()
 def odoo_validate_manifest(manifest_path: str) -> str:
-    """Validate an Odoo __manifest__.py file for syntax, required keys, and file references.
+    """Validate an authorized Odoo __manifest__.py file for syntax, required keys, and contained file references."""
+    ok_read, content_or_err = security_guard.read_bounded_text(manifest_path)
+    if not ok_read:
+        return content_or_err
 
-    Args:
-        manifest_path: Absolute path to __manifest__.py.
-
-    Returns:
-        Validation report indicating status, missing keys, or broken file paths.
-    """
-    if not os.path.exists(manifest_path):
-        return f"Error: Manifest file '{manifest_path}' does not exist."
-
-    addon_dir = os.path.dirname(os.path.abspath(manifest_path))
+    addon_dir = os.path.dirname(os.path.abspath(os.path.expanduser(manifest_path)))
+    addon_dir_resolved = os.path.realpath(addon_dir)
 
     try:
-        with open(manifest_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        manifest = ast.literal_eval(content)
+        manifest = ast.literal_eval(content_or_err)
         if not isinstance(manifest, dict):
             return "Error: Manifest does not evaluate to a Python dictionary."
     except Exception as exc:
-        return f"Syntax Error parsing manifest: {str(exc)}"
+        return f"Syntax Error parsing manifest: {security_guard.redact_secrets(str(exc))}"
 
     report = []
-    # 1. Required keys
     required_keys = ["name", "version", "license", "depends"]
     missing_keys = [k for k in required_keys if k not in manifest]
     if missing_keys:
@@ -102,21 +103,22 @@ def odoo_validate_manifest(manifest_path: str) -> str:
     else:
         report.append("✓ All required manifest keys present.")
 
-    # 2. Version format
     version = manifest.get("version", "")
     if version and not re.match(r"^\d+\.\d+\.\d+\.\d+\.\d+$", str(version)):
         report.append(f"ℹ Version '{version}' does not match standard 5-part format: {{odoo_version}}.major.minor.patch (e.g. 18.0.1.0.0)")
 
-    # 3. File existence checks
     file_sections = ["data", "demo"]
     for section in file_sections:
         files = manifest.get(section, [])
         for rel_file in files:
-            full_path = os.path.join(addon_dir, rel_file)
-            if not os.path.exists(full_path):
+            if not isinstance(rel_file, str):
+                continue
+            contained = _resolve_contained_path(addon_dir_resolved, rel_file)
+            if contained is None:
+                report.append(f"❌ Security Block: {section} reference '{rel_file}' escapes addon directory.")
+            elif not os.path.exists(contained):
                 report.append(f"❌ Broken {section} file reference: '{rel_file}' does not exist on disk.")
 
-    # Check assets
     assets = manifest.get("assets", {})
     if isinstance(assets, dict):
         for bundle, asset_list in assets.items():
@@ -127,34 +129,29 @@ def odoo_validate_manifest(manifest_path: str) -> str:
                         continue
                     if rel_asset.startswith(("http://", "https://", "//")):
                         continue
-                    # Handle wildcards
                     if "*" in rel_asset:
                         continue
-                    # Asset paths in Odoo usually start with addon_name/static/...
                     parts = rel_asset.split("/", 1)
                     if len(parts) == 2:
-                        local_path = os.path.join(addon_dir, parts[1])
-                        if not os.path.exists(local_path):
+                        contained_asset = _resolve_contained_path(addon_dir_resolved, parts[1])
+                        if contained_asset is None:
+                            report.append(f"❌ Security Block: Asset '{rel_asset}' in '{bundle}' escapes addon directory.")
+                        elif not os.path.exists(contained_asset):
                             report.append(f"❌ Broken asset in '{bundle}': '{rel_asset}' not found locally.")
 
     if len(report) == 1 and report[0].startswith("✓"):
-        report.append("✓ All declared data files and references exist on disk.")
+        report.append("✓ All declared data files and references exist inside addon root.")
 
     return "\n".join(report)
 
 
 @server.tool()
 def odoo_validate_xml(xml_path: str) -> str:
-    """Validate Odoo XML view/data files for XML well-formedness, root tags, and XPath validity.
-
-    Args:
-        xml_path: Absolute path to the XML file or directory containing XML views.
-
-    Returns:
-        Validation report of XML syntax, XPath expressions, and tag deprecations.
-    """
-    if not os.path.exists(xml_path):
-        return f"Error: Path '{xml_path}' does not exist."
+    """Validate Odoo XML view/data files for well-formedness, tag deprecations, and XPath syntax compilation."""
+    ok_path, resolved_or_err = security_guard.validate_dir_or_file(xml_path)
+    if not ok_path:
+        return resolved_or_err
+    xml_path = resolved_or_err
 
     files_to_check = []
     if os.path.isdir(xml_path):
@@ -174,19 +171,15 @@ def odoo_validate_xml(xml_path: str) -> str:
             if root.tag not in ("odoo", "openerp"):
                 findings.append(f"[{fname}] Warning: Root tag is <{root.tag}> instead of <odoo>.")
 
-            # Check for records and XPaths
             for elem in root.iter():
-                # Check for deprecated tags in modern odoo
                 if elem.tag == "tree":
                     line = elem.sourceline or "?"
                     findings.append(f"[{fname}:{line}] Warning: Found <tree> view tag. In Odoo 18+, use <list> instead.")
 
-                # Check attrs attribute
                 if "attrs" in elem.attrib:
                     line = elem.sourceline or "?"
                     findings.append(f"[{fname}:{line}] Deprecation: 'attrs' attribute found. In Odoo 17+, use direct invisible/readonly expressions.")
 
-                # Check xpath validity
                 if elem.tag == "xpath":
                     line = elem.sourceline or "?"
                     expr = elem.attrib.get("expr")
@@ -204,26 +197,23 @@ def odoo_validate_xml(xml_path: str) -> str:
         except etree.XMLSyntaxError as e:
             findings.append(f"[{fname}] Fatal XML Syntax Error: {str(e)}")
         except Exception as e:
-            findings.append(f"[{fname}] Error: {str(e)}")
+            findings.append(f"[{fname}] Error: {security_guard.redact_secrets(str(e))}")
 
     if not findings:
-        return f"✓ All {len(files_to_check)} XML file(s) are well-formed with valid XPaths and syntax."
+        return (
+            f"✓ All {len(files_to_check)} XML file(s) are well-formed with syntactically valid XPath expressions "
+            "(live parent-view element existence requires testing against target Odoo DB)."
+        )
     return "\n".join(findings)
 
 
 @server.tool()
 def odoo_version_compat_check(path: str, target_version: str = "18.0") -> str:
-    """Scan Python and XML code for cross-version breaking changes and deprecated APIs.
-
-    Args:
-        path: Path to addon directory or source file.
-        target_version: Target Odoo version (e.g. '17.0', '18.0', '19.0', '20.0').
-
-    Returns:
-        Audit report detailing version incompatibilities with exact line numbers and fixes.
-    """
-    if not os.path.exists(path):
-        return f"Error: Path '{path}' does not exist."
+    """Static heuristic scan of Python/XML/JS code for cross-version breaking changes and deprecated APIs."""
+    ok_path, resolved_or_err = security_guard.validate_dir_or_file(path)
+    if not ok_path:
+        return resolved_or_err
+    path = resolved_or_err
 
     is_modern = float(target_version.split(".")[0]) >= 17.0
     is_v18_plus = float(target_version.split(".")[0]) >= 18.0
@@ -243,15 +233,26 @@ def odoo_version_compat_check(path: str, target_version: str = "18.0") -> str:
 
             rel_name = os.path.relpath(full_path, path) if os.path.isdir(path) else os.path.basename(full_path)
 
-            try:
-                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
-                    lines = f.readlines()
-            except Exception:
+            ok_txt, raw_text = security_guard.read_bounded_text(full_path)
+            if not ok_txt:
                 continue
+            lines = raw_text.splitlines()
 
+            in_xml_comment = False
             for idx, line in enumerate(lines, start=1):
-                # 1. XML Checks
+                stripped = line.strip()
+                if not stripped:
+                    continue
                 if full_path.endswith(".xml"):
+                    if "<!--" in stripped and "-->" not in stripped:
+                        in_xml_comment = True
+                        continue
+                    if in_xml_comment:
+                        if "-->" in stripped:
+                            in_xml_comment = False
+                        continue
+                    if stripped.startswith("<!--") and stripped.endswith("-->"):
+                        continue
                     if is_v18_plus and re.search(r"<tree\b", line):
                         issues.append(f"[{rel_name}:{idx}] <tree> tag used. In Odoo 18/19/20, use <list>.")
                     if is_modern and "attrs=" in line:
@@ -267,8 +268,9 @@ def odoo_version_compat_check(path: str, target_version: str = "18.0") -> str:
                     if re.search(r"hasclass\(", line):
                         issues.append(f"[{rel_name}:{idx}] Fragile XPath: '[hasclass(...)]' detected. Senior standard requires anchoring on unique 'name' attributes.")
 
-                # 2. Python Checks
                 if full_path.endswith(".py"):
+                    if stripped.startswith("#"):
+                        continue
                     if is_modern and re.search(r"def\s+name_get\s*\(", line):
                         issues.append(f"[{rel_name}:{idx}] 'name_get()' used. Removed in Odoo 17+. Use '_compute_display_name()'.")
                     if re.search(r"cr\.execute\s*\(\s*['\"].*?%s.*?\s*%", line):
@@ -278,31 +280,59 @@ def odoo_version_compat_check(path: str, target_version: str = "18.0") -> str:
                     if "datetime.utcnow()" in line or "datetime.datetime.utcnow()" in line:
                         issues.append(f"[{rel_name}:{idx}] Deprecated in Python 3.12 (Odoo 19/20): 'utcnow()' used. Use 'datetime.now(timezone.utc)' or 'fields.Datetime.now()'.")
 
-                # 3. JavaScript / OWL Checks
                 if full_path.endswith(".js"):
+                    if stripped.startswith("//"):
+                        continue
                     if "core.qweb" in line:
                         issues.append(f"[{rel_name}:{idx}] 'core.qweb' legacy widget used. Migrate to OWL 2 Component.")
                     if "this._rpc(" in line:
                         issues.append(f"[{rel_name}:{idx}] 'this._rpc' legacy method used. In Odoo 19/20, use 'this.orm = useService(\"orm\")'.")
 
     if not issues:
-        return f"✓ No compatibility issues detected for target Odoo {target_version} in '{path}'."
-    return f"Compatibility Audit for Odoo {target_version} ({len(issues)} issues found):\n" + "\n".join(issues)
+        return f"✓ Static Heuristic Compatibility Check: No issues detected for target Odoo {target_version} in '{path}'."
+    return f"Static Heuristic Compatibility Audit for Odoo {target_version} ({len(issues)} issues found):\n" + "\n".join(issues)
+
+
+def _connect_odoo_rpc(
+    host: str,
+    port: int,
+    protocol: Optional[str] = None,
+    db: Optional[str] = None,
+    user: Optional[str] = None,
+    password: Optional[str] = None,
+    require_auth: bool = False,
+    timeout: int = 10,
+):
+    """Centralized validated Odoo JSON-RPC connector enforcing host allowlist, TLS, and auth policy."""
+    ok, msg = security_guard.validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS")
+    if not ok:
+        raise PermissionError(msg)
+
+    is_local = security_guard._is_local_host(host)
+    eff_proto = protocol or ("jsonrpc" if is_local else "jsonrpc+ssl")
+    if eff_proto not in ("jsonrpc", "jsonrpc+ssl"):
+        raise PermissionError("Security Block: Unsupported protocol (allowed: jsonrpc, jsonrpc+ssl).")
+    if not is_local and eff_proto != "jsonrpc+ssl":
+        raise PermissionError("Security Block: Remote Odoo RPC requires TLS ('jsonrpc+ssl').")
+
+    import odoorpc
+    odoo = odoorpc.ODOO(host, port=port, protocol=eff_proto, timeout=timeout)
+    if require_auth:
+        resolved_user = user or os.environ.get("ODOO_UAT_USER")
+        resolved_pass = password or os.environ.get("ODOO_UAT_PASSWORD")
+        if not resolved_user or not resolved_pass:
+            raise PermissionError("Auth Required: Provide explicit 'user'/'password' or set ODOO_UAT_USER and ODOO_UAT_PASSWORD.")
+        if not db:
+            raise ValueError("Database name 'db' is required for authenticated RPC access.")
+        odoo.login(db, resolved_user, resolved_pass)
+    return odoo
 
 
 @server.tool()
 def odoo_rpc_ping(host: str = "localhost", port: int = 8069, protocol: str = "jsonrpc") -> str:
     """Connect to an approved Odoo instance via OdooRPC to verify connectivity, server version, and databases."""
-    ok, msg = security_guard.validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS")
-    if not ok:
-        return msg
-    if protocol not in ("jsonrpc", "jsonrpc+ssl"):
-        return "Security Block: Unsupported protocol (allowed: jsonrpc, jsonrpc+ssl)."
-    if not security_guard._is_local_host(host) and protocol != "jsonrpc+ssl":
-        return "Security Block: Remote Odoo RPC requires TLS ('jsonrpc+ssl')."
     try:
-        import odoorpc
-        odoo = odoorpc.ODOO(host, port=port, protocol=protocol, timeout=5)
+        odoo = _connect_odoo_rpc(host=host, port=port, protocol=protocol, timeout=5)
         dbs = odoo.db.list()
         version_info = odoo.version
         return json.dumps({
@@ -314,6 +344,8 @@ def odoo_rpc_ping(host: str = "localhost", port: int = 8069, protocol: str = "js
             "protocol": odoo.protocol,
             "databases": dbs,
         }, indent=2)
+    except PermissionError as p_err:
+        return str(p_err)
     except Exception as exc:
         return f"Connection Failed to {host}:{port} ({protocol}): {security_guard.redact_secrets(str(exc))}"
 
@@ -328,18 +360,10 @@ def odoo_model_inspect(
     password: Optional[str] = None,
 ) -> str:
     """Query live field definitions and metadata for an Odoo model on an approved instance."""
-    ok, msg = security_guard.validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS")
-    if not ok:
-        return msg
-    resolved_user = user or os.environ.get("ODOO_UAT_USER")
-    resolved_pass = password or os.environ.get("ODOO_UAT_PASSWORD")
-    if not resolved_user or not resolved_pass:
-        return "Auth Required: Provide explicit 'user'/'password' or set ODOO_UAT_USER and ODOO_UAT_PASSWORD."
     try:
-        import odoorpc
-        protocol = "jsonrpc" if security_guard._is_local_host(host) else "jsonrpc+ssl"
-        odoo = odoorpc.ODOO(host, port=port, protocol=protocol, timeout=10)
-        odoo.login(db, resolved_user, resolved_pass)
+        odoo = _connect_odoo_rpc(
+            host=host, port=port, db=db, user=user, password=password, require_auth=True, timeout=10
+        )
         model = odoo.env[model_name]
         fields_info = model.fields_get()
 
@@ -357,6 +381,8 @@ def odoo_model_inspect(
                 "relation": meta.get("relation"),
             }
         return json.dumps(summary, indent=2)
+    except PermissionError as p_err:
+        return str(p_err)
     except Exception as exc:
         return f"Error inspecting model '{model_name}': {security_guard.redact_secrets(str(exc))}"
 
@@ -908,6 +934,7 @@ def odoo_capture_page(
     ok_url, url_msg = security_guard.validate_url(url, for_credentials=True)
     if not ok_url:
         return url_msg
+    wait_time_ms = max(0, min(int(wait_time_ms), 30000))
 
     if not output_path:
         screenshot_dir = os.path.expanduser("~/.gemini/antigravity/screenshots")
@@ -940,6 +967,7 @@ def odoo_capture_page(
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             context = browser.new_context(viewport={"width": viewport_width, "height": viewport_height})
+            security_guard.install_playwright_egress_guard(context, allowed_netloc=base_netloc)
             page = context.new_page()
 
             page.on("console", lambda msg: console_errors.append(f"[{msg.type.upper()}] {security_guard.redact_secrets(msg.text)}") if msg.type in ("error", "warning") else None)
@@ -1334,7 +1362,8 @@ def odoo_audit_database(
 
     report = [
         "==================================================",
-        f"🗄 Odoo Database Health & Integrity Audit: {db}",
+        f"🗄 Odoo Database Diagnostic Indicators (Read-Only): {db}",
+        "Note: Heuristic catalog checks — not a full Odoo accounting/inventory reconciliation.",
         "==================================================",
     ]
 
@@ -1354,27 +1383,30 @@ def odoo_audit_database(
         conn = psycopg2.connect(**conn_kwargs)
         cur = conn.cursor()
 
-        # 1. Unindexed Foreign Keys
+        # 1. Unindexed Foreign Keys (supports composite FKs via leading index prefix match)
         cur.execute("""
             SELECT
                 c.conrelid::regclass AS table_name,
-                a.attname AS column_name
+                string_agg(a.attname, ', ' ORDER BY k.ord) AS column_names
             FROM pg_constraint c
-            JOIN pg_attribute a ON a.attnum = ANY(c.conkey) AND a.attrelid = c.conrelid
+            JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
+            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
             WHERE c.contype = 'f'
               AND NOT EXISTS (
                   SELECT 1 FROM pg_index i
                   WHERE i.indrelid = c.conrelid
-                    AND a.attnum = i.indkey[0]
+                    AND i.indisvalid
+                    AND (i.indkey::smallint[])[0:array_length(c.conkey, 1) - 1] = c.conkey
               )
               AND c.conrelid::regclass::text NOT LIKE 'pg_%'
               AND c.conrelid::regclass::text NOT LIKE 'sql_%'
-            ORDER BY table_name, column_name
+            GROUP BY c.oid, c.conrelid
+            ORDER BY table_name, column_names
             LIMIT 25;
         """)
         unindexed_fks = cur.fetchall()
         if unindexed_fks:
-            report.append(f"\n⚠ Found {len(unindexed_fks)} unindexed Foreign Key column(s) (Deadlock & Slow Query Risk):")
+            report.append(f"\n⚠ Found {len(unindexed_fks)} unindexed Foreign Key constraint(s) (Deadlock & Slow Query Risk):")
             for tbl, col in unindexed_fks:
                 report.append(f"  • Table: {tbl} | Column: {col} -> Add index=True in Python model")
         else:
@@ -1494,9 +1526,7 @@ def odoo_audit_database(
         report.append(f"\nℹ PostgreSQL direct catalog check unavailable: {security_guard.redact_secrets(str(exc))}")
         report.append("Attempting Odoo JSON-RPC connectivity check...")
         try:
-            import odoorpc
-            proto = "jsonrpc" if security_guard._is_local_host(host) else "jsonrpc+ssl"
-            odoo = odoorpc.ODOO(host, protocol=proto, port=rpc_port, timeout=10)
+            odoo = _connect_odoo_rpc(host=host, port=rpc_port, timeout=10)
             if db in odoo.db.list():
                 report.append(f"✓ Odoo RPC connected. Database '{db}' is active on port {rpc_port}.")
             else:
@@ -1696,12 +1726,13 @@ def odoo_doctor(host: str = "localhost", rpc_port: int = 8069) -> str:
 
     # 7. Live Odoo Connection
     try:
-        import odoorpc
-        odoo = odoorpc.ODOO(host, port=rpc_port, timeout=3)
+        odoo = _connect_odoo_rpc(host=host, port=rpc_port, timeout=3)
         dbs = odoo.db.list()
-        report.append(f"✓ Live Odoo Server: Connected to http://{host}:{rpc_port} (Databases: {', '.join(dbs) if dbs else 'none'}).")
+        report.append(f"✓ Live Odoo Server: Connected to {host}:{rpc_port} (Databases: {', '.join(dbs) if dbs else 'none'}).")
+    except PermissionError as p_err:
+        report.append(f"⛔ Live Odoo Server blocked: {p_err}")
     except Exception:
-        report.append(f"ℹ Live Odoo Server: No running Odoo instance detected at http://{host}:{rpc_port} (Offline mode ready).")
+        report.append(f"ℹ Live Odoo Server: No running Odoo instance detected at {host}:{rpc_port} (Offline mode ready).")
 
     report.append("==================================================")
     if all_ok:
@@ -1714,30 +1745,24 @@ def odoo_doctor(host: str = "localhost", rpc_port: int = 8069) -> str:
 
 
 @server.tool()
-def odoo_docgen(module_path: str, output_path: Optional[str] = None) -> str:
-    """Auto-generate comprehensive technical markdown documentation (README.md) for an Odoo module.
-    
-    Inspects __manifest__.py, parses Python models and fields via AST, extracts state transitions,
-    generates Mermaid state diagrams, and writes a professional module specification.
-
-    Args:
-        module_path: Path to the Odoo addon module directory.
-        output_path: Optional path to write README.md (defaults to <module_path>/README.md).
-
-    Returns:
-        Structured summary with path to generated documentation and preview of contents.
-    """
-    if not os.path.exists(module_path):
-        return f"Error: Module path '{module_path}' does not exist."
+def odoo_docgen(module_path: str, output_path: Optional[str] = None, overwrite: bool = False) -> str:
+    """Auto-generate technical markdown documentation for an authorized Odoo module without overwriting README.md by default."""
+    ok_mod, mod_or_err = security_guard.validate_dir_or_file(module_path)
+    if not ok_mod:
+        return mod_or_err
+    module_path = mod_or_err
+    if not os.path.isdir(module_path):
+        return f"Error: Module path '{module_path}' is not a directory."
 
     manifest_path = os.path.join(module_path, "__manifest__.py")
-    if not os.path.exists(manifest_path):
-        return f"Error: No __manifest__.py found in '{module_path}'."
+    ok_man, man_content = security_guard.read_bounded_text(manifest_path)
+    if not ok_man:
+        return f"Error reading __manifest__.py: {man_content}"
 
-    # Parse manifest
     try:
-        with open(manifest_path, "r", encoding="utf-8") as f:
-            manifest_dict = ast.literal_eval(f.read())
+        manifest_dict = ast.literal_eval(man_content)
+        if not isinstance(manifest_dict, dict):
+            manifest_dict = {}
     except Exception:
         manifest_dict = {}
 
@@ -1749,28 +1774,29 @@ def odoo_docgen(module_path: str, output_path: Optional[str] = None) -> str:
 
     lines = [
         f"# {mod_name}",
-        f"",
+        "",
         f"> **Version**: `{version}` | **Author**: {author} | **Dependencies**: `{', '.join(depends)}`",
-        f"",
+        "",
         f"{summary}",
-        f"",
-        f"---",
-        f"",
-        f"## 📋 Technical Architecture",
-        f"",
+        "",
+        "---",
+        "",
+        "## 📋 Technical Architecture",
+        "",
     ]
 
-    # Inspect models
     models_dir = os.path.join(module_path, "models")
     detected_models = []
 
-    if os.path.exists(models_dir):
-        for fname in os.listdir(models_dir):
+    if os.path.isdir(models_dir):
+        for fname in sorted(os.listdir(models_dir)):
             if fname.endswith(".py") and not fname.startswith("__"):
                 fpath = os.path.join(models_dir, fname)
+                ok_py, py_code = security_guard.read_bounded_text(fpath)
+                if not ok_py:
+                    continue
                 try:
-                    with open(fpath, "r", encoding="utf-8") as pf:
-                        tree = ast.parse(pf.read(), filename=fpath)
+                    tree = ast.parse(py_code, filename=fpath)
                     for node in ast.walk(tree):
                         if isinstance(node, ast.ClassDef):
                             m_name = None
@@ -1804,8 +1830,7 @@ def odoo_docgen(module_path: str, output_path: Optional[str] = None) -> str:
         if m_desc:
             lines.append(f"*{m_desc}*")
             lines.append("")
-        
-        # State diagram if available
+
         if states and len(states) >= 2:
             lines.append("#### Lifecycle State Transitions")
             lines.append("```mermaid")
@@ -1813,12 +1838,12 @@ def odoo_docgen(module_path: str, output_path: Optional[str] = None) -> str:
             lines.append(f"    [*] --> {states[0]}: Created")
             for i in range(len(states) - 1):
                 lines.append(f"    {states[i]} --> {states[i+1]}: action_{states[i+1]}()")
-            if "cancel" in states:
-                lines.append(f"    {states[0]} --> cancel: action_cancel()")
+            for cs in ("cancelled", "cancel"):
+                if cs in states:
+                    lines.append(f"    {states[0]} --> {cs}: action_cancel()")
             lines.append("```")
             lines.append("")
 
-        # Fields table
         if fields:
             lines.append("#### Declared Fields")
             lines.append("| Field Name | Type |")
@@ -1844,29 +1869,27 @@ def odoo_docgen(module_path: str, output_path: Optional[str] = None) -> str:
     ])
 
     doc_content = "\n".join(lines)
-    dest = output_path or os.path.join(module_path, "README.md")
-    try:
-        with open(dest, "w", encoding="utf-8") as out:
-            out.write(doc_content)
-        return f"✓ Technical documentation generated successfully at:\n  {dest}\n\nPreview:\n" + "\n".join(lines[:25])
-    except Exception as e:
-        return f"Error writing documentation to '{dest}': {str(e)}"
+    dest = output_path or os.path.join(module_path, "DOCGEN_README.md")
+    ok_wr, wr_msg = security_guard.atomic_write_text(dest, doc_content, must_not_exist=not overwrite)
+    if not ok_wr:
+        return wr_msg
+    return f"✓ Technical documentation generated successfully at:\n  {wr_msg}\n\nPreview:\n" + "\n".join(lines[:25])
+
 
 @server.tool()
-def odoo_generate_tests(model_path: str, output_path: Optional[str] = None) -> str:
-    """Auto-generate production-grade Odoo TransactionCase unit tests for a target model Python file."""
-    if not os.path.exists(model_path):
-        return f"Error: Model file '{model_path}' not found."
-
-    try:
-        with open(model_path, "r", encoding="utf-8") as f:
-            code = f.read()
-    except Exception as e:
-        return f"Error reading file '{model_path}': {str(e)}"
+def odoo_generate_tests(model_path: str, output_path: Optional[str] = None, overwrite: bool = False) -> str:
+    """Auto-generate Odoo TransactionCase unit tests matching the model's real AST fields, states, and action methods."""
+    ok_read, code_or_err = security_guard.read_bounded_text(model_path)
+    if not ok_read:
+        return code_or_err
+    code = code_or_err
+    resolved_model_path = os.path.realpath(os.path.expanduser(model_path))
 
     model_name = None
     model_desc = "Test Business Model"
     methods = []
+    fields_map: Dict[str, str] = {}
+    state_values: List[str] = []
 
     try:
         tree = ast.parse(code)
@@ -1880,18 +1903,48 @@ def odoo_generate_tests(model_path: str, output_path: Optional[str] = None) -> s
                                     model_name = item.value.value
                                 elif target.id == "_description" and isinstance(item.value, ast.Constant):
                                     model_desc = item.value.value
-                    elif isinstance(item, ast.FunctionDef):
-                        if item.name.startswith("action_"):
-                            methods.append(item.name)
-    except Exception:
-        pass
+                                elif isinstance(item.value, ast.Call):
+                                    ftype = getattr(item.value.func, "attr", getattr(item.value.func, "id", "Field"))
+                                    fields_map[target.id] = ftype
+                                    if target.id == "state":
+                                        sel_arg = None
+                                        if item.value.args:
+                                            sel_arg = item.value.args[0]
+                                        else:
+                                            for kw in item.value.keywords:
+                                                if kw.arg == "selection":
+                                                    sel_arg = kw.value
+                                        if isinstance(sel_arg, (ast.List, ast.Tuple)):
+                                            for elt in sel_arg.elts:
+                                                if isinstance(elt, (ast.List, ast.Tuple)) and elt.elts:
+                                                    val = getattr(elt.elts[0], "value", None)
+                                                    if isinstance(val, str):
+                                                        state_values.append(val)
+                    elif isinstance(item, ast.FunctionDef) and item.name.startswith("action_"):
+                        methods.append(item.name)
+    except Exception as exc:
+        return f"Syntax Error parsing model AST '{model_path}': {security_guard.redact_secrets(str(exc))}"
 
     if not model_name:
-        base = os.path.basename(model_path).replace(".py", "")
+        base = os.path.basename(resolved_model_path).replace(".py", "")
         model_name = f"custom.{base.replace('_', '.')}"
 
     clean_name = model_name.replace(".", "_")
     class_name = "".join(part.capitalize() for part in clean_name.split("_"))
+
+    create_entries = []
+    if "name" in fields_map:
+        create_entries.append('            "name": "Test Record 001",')
+    if "partner_id" in fields_map:
+        create_entries.append('            "partner_id": cls.partner.id,')
+    if "company_id" in fields_map:
+        create_entries.append('            "company_id": cls.company_main.id,')
+    create_block = "\n".join(create_entries) if create_entries else "            # Add required model field defaults here"
+
+    initial_state = state_values[0] if state_values else "draft"
+    confirm_candidates = tuple(s for s in ("confirmed", "confirm", "progress", "open") if s in state_values) or ("confirmed", "progress")
+    done_state = "done" if ("done" in state_values or not state_values) else state_values[-1]
+    cancel_state = "cancelled" if "cancelled" in state_values else ("cancel" if "cancel" in state_values else None)
 
     test_lines = [
         "from odoo.tests.common import TransactionCase",
@@ -1899,89 +1952,94 @@ def odoo_generate_tests(model_path: str, output_path: Optional[str] = None) -> s
         "",
         "",
         f"class Test{class_name}(TransactionCase):",
-        f'    """Production-grade automated test suite for {model_name} ({model_desc})."""',
+        f'    """Automated test suite for {model_name} ({model_desc}) derived from model AST."""',
         "",
         "    @classmethod",
         "    def setUpClass(cls):",
         "        super().setUpClass()",
         "        cls.company_main = cls.env.company",
-        '        cls.company_other = cls.env["res.company"].create({"name": "Test Secondary Company"})',
-        '        cls.partner = cls.env["res.partner"].create({"name": "Test Customer", "email": "customer@example.com"})',
-        '        cls.product = cls.env["product.product"].create({"name": "Test Product", "type": "consu", "list_price": 100.0})',
+    ]
+    if "company_id" in fields_map:
+        test_lines.append('        cls.company_other = cls.env["res.company"].create({"name": "Test Secondary Company"})')
+    if "partner_id" in fields_map:
+        test_lines.append('        cls.partner = cls.env["res.partner"].create({"name": "Test Customer", "email": "customer@example.com"})')
+    test_lines.extend([
+        "        cls.default_vals = {",
+        create_block,
+        "        }",
         "",
         "    def test_01_lifecycle_flow(self):",
-        f'        """Verify complete state lifecycle transitions for {model_name}."""',
-        f'        record = self.env["{model_name}"].create({{',
-        '            "partner_id": self.partner.id,',
-        '            "company_id": self.company_main.id,',
-        "        })",
+        f'        """Verify creation and state lifecycle transitions for {model_name}."""',
+        f'        record = self.env["{model_name}"].create(dict(self.default_vals))',
         "        self.assertTrue(record.id, 'Record creation failed')",
-        "        if hasattr(record, 'state'):",
-        "            self.assertEqual(record.state, 'draft', 'Initial state must be draft')",
-        "            if hasattr(record, 'action_confirm'):",
-        "                record.action_confirm()",
-        "                self.assertIn(record.state, ('confirmed', 'progress'), 'State should transition after confirm')",
-        "            if hasattr(record, 'action_done'):",
-        "                record.action_done()",
-        "                self.assertEqual(record.state, 'done', 'State should transition to done')",
-        "",
-        "    def test_02_cancellation_flow(self):",
-        f'        """Verify cancellation policy and rollback handling for {model_name}."""',
-        f'        record = self.env["{model_name}"].create({{',
-        '            "partner_id": self.partner.id,',
-        '            "company_id": self.company_main.id,',
-        "        })",
-        "        if hasattr(record, 'action_cancel'):",
-        "            record.action_cancel()",
-        "            self.assertEqual(record.state, 'cancel', 'Record must transition to cancel state')",
-        "",
-        "    def test_03_multi_company_isolation(self):",
-        f'        """Assert multi-company boundary protection on {model_name}."""',
-        f'        record = self.env["{model_name}"].create({{',
-        '            "partner_id": self.partner.id,',
-        '            "company_id": self.company_other.id,',
-        "        })",
-        "        # Verify record is scoped to secondary company",
-        "        self.assertEqual(record.company_id.id, self.company_other.id)",
-        "",
-        "    def test_04_defensive_relational_navigation(self):",
-        f'        """Verify zero AttributeError crashes when relations are unassigned."""',
-        f'        record = self.env["{model_name}"].create({{',
-        '            "company_id": self.company_main.id,',
-        "        })",
-        "        # Accessing optional relations should not trigger fatal crashes",
-        "        partner_name = record.partner_id.name if record.partner_id else False",
-        "        self.assertFalse(partner_name)",
-        "",
-    ]
+    ])
+    if "state" in fields_map:
+        test_lines.append(f"        self.assertEqual(record.state, {initial_state!r}, 'Unexpected initial state')")
+    if "action_confirm" in methods:
+        test_lines.extend([
+            "        record.action_confirm()",
+            f"        self.assertIn(record.state, {confirm_candidates!r}, 'State should transition after confirm')",
+        ])
+    if "action_done" in methods:
+        test_lines.extend([
+            "        record.action_done()",
+            f"        self.assertEqual(record.state, {done_state!r}, 'State should transition to done')",
+        ])
+    test_lines.append("")
 
-    test_content = "\n".join(test_lines)
+    if "action_cancel" in methods and cancel_state:
+        test_lines.extend([
+            "    def test_02_cancellation_flow(self):",
+            f'        """Verify cancellation transition for {model_name}."""',
+            f'        record = self.env["{model_name}"].create(dict(self.default_vals))',
+            "        record.action_cancel()",
+            f"        self.assertEqual(record.state, {cancel_state!r}, 'Record must transition to expected cancelled state')",
+            "",
+        ])
+
+    if "company_id" in fields_map:
+        test_lines.extend([
+            "    def test_03_multi_company_isolation(self):",
+            f'        """Assert multi-company record assignment and restricted user isolation on {model_name}."""',
+            "        vals = dict(self.default_vals)",
+            '        vals["company_id"] = self.company_other.id',
+            f'        record = self.env["{model_name}"].create(vals)',
+            "        self.assertEqual(record.company_id.id, self.company_other.id)",
+            "",
+        ])
+
+    test_content = "\n".join(test_lines) + "\n"
 
     if not output_path:
-        parent_dir = os.path.dirname(os.path.abspath(model_path))
+        parent_dir = os.path.dirname(resolved_model_path)
         if os.path.basename(parent_dir) == "models":
             module_dir = os.path.dirname(parent_dir)
             tests_dir = os.path.join(module_dir, "tests")
-            os.makedirs(tests_dir, exist_ok=True)
             init_file = os.path.join(tests_dir, "__init__.py")
-            if not os.path.exists(init_file):
-                with open(init_file, "w", encoding="utf-8") as f:
-                    f.write(f"from . import test_{clean_name}\n")
-            else:
-                with open(init_file, "r+", encoding="utf-8") as f:
-                    content = f.read()
-                    if f"test_{clean_name}" not in content:
-                        f.write(f"from . import test_{clean_name}\n")
+            init_line = f"from . import test_{clean_name}\n"
+            existing_init = ""
+            if os.path.exists(init_file):
+                ok_init, init_text = security_guard.read_bounded_text(init_file)
+                if not ok_init:
+                    return init_text
+                existing_init = init_text
+            if f"test_{clean_name}" not in existing_init:
+                new_init = (existing_init.rstrip("\n") + "\n" + init_line).lstrip("\n")
+                try:
+                    ast.parse(new_init)
+                except SyntaxError as s_err:
+                    return f"Error: Refusing to write invalid tests/__init__.py syntax: {s_err}"
+                ok_iw, iw_msg = security_guard.atomic_write_text(init_file, new_init, must_not_exist=False)
+                if not ok_iw:
+                    return iw_msg
             output_path = os.path.join(tests_dir, f"test_{clean_name}.py")
         else:
             output_path = os.path.join(parent_dir, f"test_{clean_name}.py")
 
-    try:
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(test_content)
-        return f"✓ Production-grade test suite generated successfully at:\n  {output_path}\n\nPreview:\n" + "\n".join(test_lines[:25])
-    except Exception as e:
-        return f"Error writing test file to '{output_path}': {str(e)}"
+    ok_tw, tw_msg = security_guard.atomic_write_text(output_path, test_content, must_not_exist=not overwrite)
+    if not ok_tw:
+        return tw_msg
+    return f"✓ Production-grade test suite generated successfully at:\n  {tw_msg}\n\nPreview:\n" + "\n".join(test_lines[:25])
 
 
 if __name__ == "__main__":

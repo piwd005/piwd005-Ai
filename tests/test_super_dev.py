@@ -3,7 +3,9 @@
 Unit tests for the Universal Super-AI Developer Suite (super_engine & super-dev CLI).
 """
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,11 @@ import unittest
 # Add plugins/super-dev to sys.path
 repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(repo_root, "plugins", "super-dev"))
+
+TEST_WORK_ROOT = tempfile.mkdtemp(prefix="piwd005_test_ws_")
+atexit.register(shutil.rmtree, TEST_WORK_ROOT, True)
+os.environ["PIWD005_ALLOWED_ROOTS"] = TEST_WORK_ROOT
+
 import super_engine
 
 
@@ -27,7 +34,7 @@ class SuperDevEngineTests(unittest.TestCase):
 
     def test_super_sec_audit_detects_eval_and_sqli(self):
         """Test that super_sec_audit() catches dangerous eval() and f-string SQL injection."""
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".py", dir=TEST_WORK_ROOT, delete=False) as f:
             f.write("""
 def dangerous_func(user_input):
     eval(user_input)
@@ -45,8 +52,8 @@ def dangerous_func(user_input):
                 os.remove(temp_path)
 
     def test_super_sec_audit_passes_clean_code(self):
-        """Test that super_sec_audit() returns 0 vulnerabilities on safe code."""
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+        """Test that super_sec_audit() reports clean static checks on safe code."""
+        with tempfile.NamedTemporaryFile("w", suffix=".py", dir=TEST_WORK_ROOT, delete=False) as f:
             f.write("""
 def safe_func(cursor, user_id):
     cursor.execute("SELECT * FROM users WHERE id = %s", [user_id])
@@ -56,7 +63,7 @@ def safe_func(cursor, user_id):
 
         try:
             audit_result = super_engine.super_sec_audit(temp_path)
-            self.assertIn("✅ SECURITY VERDICT: 0 VULNERABILITIES DETECTED", audit_result)
+            self.assertIn("✅ SECURITY VERDICT: NO ISSUES DETECTED BY ENABLED STATIC CHECKS", audit_result)
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -77,7 +84,7 @@ def safe_func(cursor, user_id):
 
     def test_super_sec_audit_detects_php_vulnerabilities(self):
         """Test that super_sec_audit() detects CodeIgniter and Laravel SQL injection and unescaped Blade."""
-        with tempfile.NamedTemporaryFile("w", suffix=".php", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".php", dir=TEST_WORK_ROOT, delete=False) as f:
             f.write("""<?php
 // Vulnerable CodeIgniter Query
 $this->db->query("SELECT * FROM users WHERE email = '$email'");
@@ -101,21 +108,30 @@ $data = unserialize($userInput);
                 os.remove(temp_path)
 
     def test_super_php_scaffold_generates_laravel_and_ci(self):
-        """Test that super_php_scaffold() generates valid Laravel and CodeIgniter templates."""
+        """Test that super_php_scaffold() generates secure Laravel and CodeIgniter templates."""
         laravel_action = super_engine.super_php_scaffold("laravel", "action", "CreateInvoice")
         self.assertIn("class CreateInvoiceAction", laravel_action)
         self.assertIn("DB::transaction", laravel_action)
+        self.assertIn("payload_keys", laravel_action)
+        self.assertNotIn("['payload' => $payload]", laravel_action)
+
+        laravel_req = super_engine.super_php_scaffold("laravel", "request", "StoreInvoice")
+        self.assertIn("$this->user()?->can(", laravel_req)
+        self.assertNotIn("return true;", laravel_req)
+
+        laravel_model = super_engine.super_php_scaffold("laravel", "model", "Category")
+        self.assertNotIn("protected $table = 'categorys'", laravel_model)
 
         ci_service = super_engine.super_php_scaffold("ci3", "service", "Invoice")
         self.assertIn("class Invoice_service", ci_service)
         self.assertIn("$this->CI->db->trans_start()", ci_service)
 
     def test_odoo_generate_tests_produces_transaction_case(self):
-        """Test that odoo_generate_tests() parses model and outputs production TransactionCase test."""
+        """Test that odoo_generate_tests() parses real AST fields/states and outputs TransactionCase test."""
         sys.path.insert(0, os.path.join(repo_root, "plugins", "odoo-dev"))
         import mcp_server
 
-        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".py", dir=TEST_WORK_ROOT, delete=False) as f:
             f.write("""
 from odoo import models, fields
 
@@ -124,13 +140,16 @@ class TestOrder(models.Model):
     _description = 'Test Order Model'
 
     name = fields.Char(string='Name', required=True)
-    state = fields.Selection([('draft', 'Draft'), ('confirmed', 'Confirmed'), ('done', 'Done')], default='draft')
+    state = fields.Selection([('draft', 'Draft'), ('confirmed', 'Confirmed'), ('done', 'Done'), ('cancelled', 'Cancelled')], default='draft')
 
     def action_confirm(self):
         self.state = 'confirmed'
 
     def action_done(self):
         self.state = 'done'
+
+    def action_cancel(self):
+        self.state = 'cancelled'
 """)
             temp_model = f.name
 
@@ -144,6 +163,8 @@ class TestOrder(models.Model):
             self.assertIn("class TestTestOrder(TransactionCase):", content)
             self.assertIn("def test_01_lifecycle_flow(self):", content)
             self.assertIn("action_confirm()", content)
+            self.assertIn("'cancelled'", content)
+            self.assertNotIn("partner_id", content)
         finally:
             if os.path.exists(temp_model):
                 os.remove(temp_model)
@@ -157,7 +178,7 @@ class TestOrder(models.Model):
         self.assertIn("Python", disc["stacks"])
         self.assertIn("pytest -q", disc["recommended_commands"])
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             clean_py = os.path.join(td, "hello.py")
             with open(clean_py, "w") as f:
                 f.write("def greet(name: str) -> str:\n    return f'Hello {name}'\n")
@@ -182,9 +203,9 @@ class TestOrder(models.Model):
         """Test that super_git_audit passes on clean repo and super_db_check detects unindexed SQLite FKs."""
         import sqlite3
         ga = super_engine.super_git_audit(repo_root)
-        self.assertIn("UNIVERSAL GIT PRE-REVIEW AUDIT", ga)
+        self.assertIn("GIT PRE-REVIEW AUDIT", ga)
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             db_path = os.path.join(td, "sample.db")
             conn = sqlite3.connect(db_path)
             conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
@@ -201,7 +222,7 @@ class TestOrder(models.Model):
         self.assertIn("entrypoints", ctx)
         self.assertTrue(len(ctx["entrypoints"]) > 0)
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             df = os.path.join(td, "Dockerfile")
             with open(df, "w") as f:
                 f.write("FROM python:latest\nCMD ['python']\n")
@@ -254,7 +275,7 @@ class TestOrder(models.Model):
 
     def test_super_audit_report_generates_docx(self):
         """Test unified super_audit_report builds a non-empty .docx executive report."""
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             py_f = os.path.join(td, "app.py")
             with open(py_f, "w") as f:
                 f.write("def ok():\n    return 1\n")
@@ -280,17 +301,45 @@ class TestOrder(models.Model):
             self.assertIn(expected, names)
 
     def test_security_guard_and_mcp_hardening(self):
-        """Regression tests for AppSec gateway: filesystem boundaries, SSRF, SAST, secret redaction, and MCP gating."""
+        """Regression tests for AppSec gateway: /tmp isolation, SSRF/CGNAT/IPv6, manifest containment, docgen safety, and MCP gating."""
         import importlib.util
+        import json
         import security_guard
 
-        with tempfile.TemporaryDirectory() as td:
+        # World-shared /tmp files outside authorized workspace must be rejected
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as outside_f:
+            outside_f.write("untrusted tmp content\n")
+            outside_path = outside_f.name
+        try:
+            ok_tmp, msg_tmp = security_guard.validate_read_path(outside_path)
+            self.assertFalse(ok_tmp)
+            self.assertIn("Security Block", msg_tmp)
+        finally:
+            if os.path.exists(outside_path):
+                os.remove(outside_path)
+
+        # Overly broad roots in PIWD005_ALLOWED_ROOTS must be rejected
+        old_roots = os.environ.get("PIWD005_ALLOWED_ROOTS", "")
+        try:
+            os.environ["PIWD005_ALLOWED_ROOTS"] = "/:/tmp:" + os.path.expanduser("~")
+            roots = security_guard.get_allowed_roots()
+            self.assertNotIn(os.path.realpath("/tmp"), [str(r) for r in roots])
+            self.assertNotIn(os.path.realpath("/"), [str(r) for r in roots])
+            self.assertNotIn(os.path.realpath(os.path.expanduser("~")), [str(r) for r in roots])
+        finally:
+            os.environ["PIWD005_ALLOWED_ROOTS"] = old_roots
+
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             env_f = os.path.join(td, ".env")
             with open(env_f, "w") as f:
                 f.write("DB_PASSWORD=supersecret\n")
             ok_env, msg_env = security_guard.validate_read_path(env_f)
             self.assertFalse(ok_env)
             self.assertIn("Security Block", msg_env)
+
+            # super_context must not read .env secret keys
+            ctx = json.loads(super_engine.super_context(td))
+            self.assertNotIn("DB_PASSWORD", ctx["env_keys"])
 
             ok_etc, _ = security_guard.validate_read_path("/etc/passwd")
             self.assertFalse(ok_etc)
@@ -305,13 +354,16 @@ class TestOrder(models.Model):
             self.assertFalse(ok_wr)
             self.assertIn("Safety Block", msg_wr)
 
-        # SSRF & credential submission protections
+        # SSRF, CGNAT, IPv4-mapped IPv6, URL length & credential submission protections
         self.assertFalse(security_guard.validate_url("http://169.254.169.254/latest/meta-data/")[0])
+        self.assertFalse(security_guard.validate_url("http://[::ffff:169.254.169.254]/latest/")[0])
+        self.assertFalse(security_guard.validate_url("http://100.64.0.1/")[0])
         self.assertFalse(security_guard.validate_url("file:///etc/passwd")[0])
         self.assertFalse(security_guard.validate_url("http://10.0.0.5:8069")[0])
         self.assertFalse(security_guard.validate_url("http://example.com", for_credentials=True)[0])
         self.assertFalse(security_guard.validate_url("https://evil.example.com", for_credentials=True)[0])
         self.assertTrue(security_guard.validate_url("http://localhost:8069", for_credentials=True)[0])
+        self.assertFalse(security_guard.validate_url("https://example.com/" + ("a" * 2100))[0])
 
         # Secret redaction
         redacted = security_guard.redact_secrets("postgresql://odoo:TopSecret99@db.local:5432/prod token=sk-abc123456789012345")
@@ -319,7 +371,7 @@ class TestOrder(models.Model):
         self.assertNotIn("sk-abc123456789012345", redacted)
 
         # SAST detects subprocess(..., shell=True) and unsafe yaml.load()
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             bad_py = os.path.join(td, "unsafe.py")
             with open(bad_py, "w") as f:
                 f.write("import subprocess, yaml\nsubprocess.run('ls', shell=True)\nyaml.load('a: 1')\n")
@@ -348,9 +400,26 @@ class TestOrder(models.Model):
         odoo_srv_mod = importlib.util.module_from_spec(odoo_srv_spec)
         odoo_srv_spec.loader.exec_module(odoo_srv_mod)
         self.assertIn("Security Block", odoo_srv_mod.odoo_read_file("/etc/passwd"))
-        self.assertIn("Security Block", odoo_srv_mod.odoo_scaffold_module("bad_mod", "/tmp/bad_mod_dir", model_name="foo; import os"))
+        self.assertIn("Security Block", odoo_srv_mod.odoo_pylint("/etc"))
+        self.assertIn("Security Block", odoo_srv_mod.odoo_scaffold_module("bad_mod", TEST_WORK_ROOT, model_name="foo; import os"))
         self.assertIn("Security Block", odoo_srv_mod.odoo_capture_page("https://evil.example.com"))
         self.assertIn("Security Block", odoo_srv_mod.odoo_audit_database("prod", host="169.254.169.254"))
+
+        # Manifest escape detection & docgen non-overwrite protection
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as mod_dir:
+            with open(os.path.join(mod_dir, "__manifest__.py"), "w") as mf:
+                mf.write("{'name': 'Demo', 'version': '19.0.1.0.0', 'license': 'LGPL-3', 'depends': ['base'], 'data': ['../escape.xml']}")
+            man_out = odoo_srv_mod.odoo_validate_manifest(os.path.join(mod_dir, "__manifest__.py"))
+            self.assertIn("Security Block", man_out)
+
+            readme_p = os.path.join(mod_dir, "README.md")
+            with open(readme_p, "w") as rf:
+                rf.write("CUSTOM USER README\n")
+            doc_out = odoo_srv_mod.odoo_docgen(mod_dir)
+            self.assertIn("DOCGEN_README.md", doc_out)
+            with open(readme_p, "r") as rf:
+                self.assertEqual(rf.read(), "CUSTOM USER README\n")
+            self.assertIn("Safety Block", odoo_srv_mod.odoo_docgen(mod_dir))
 
 
 if __name__ == "__main__":

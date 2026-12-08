@@ -10,58 +10,69 @@ CUR_DIR = os.path.dirname(os.path.abspath(__file__))
 if CUR_DIR not in sys.path:
     sys.path.insert(0, CUR_DIR)
 
+import security_guard
 import super_engine
 
 server = MCPServer("super-dev")
 
 
+def _bound_wait(wait_ms: int) -> int:
+    return max(0, min(int(wait_ms), 30000))
+
+
 @server.tool()
 def super_doctor() -> str:
-    """Run polyglot workstation diagnostic check (Python, Node, PHP, Composer, Playwright, DB, Git, Skills)."""
+    """Run workstation diagnostic check (Python, Node, PHP, Composer, Playwright, DB, Git, Skills)."""
     return super_engine.super_doctor()
 
 
 @server.tool()
 def super_discover(path: str = ".") -> str:
     """Auto-detect project stacks (Odoo, Laravel, Next/React, Python, Android), configs, and test commands."""
-    return super_engine.super_discover(path)
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return super_engine.super_discover(msg) if ok else msg
 
 
 @server.tool()
 def super_context(path: str = ".") -> str:
-    """Zero-guesswork polyglot codebase map (git branch, commits, stacks, entrypoints, env key names)."""
-    return super_engine.super_context(path)
+    """Codebase map: git branch, recent commits, stacks, entrypoints, and non-secret env template keys."""
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return super_engine.super_context(msg) if ok else msg
 
 
 @server.tool()
 def super_verify(path: str = ".", run_tests: bool = False) -> str:
-    """Run deterministic SAST + PHP/Python syntax + native linters + optional test suite execution."""
+    """Run heuristic/AST SAST + PHP/Python syntax + native linters + gated optional test execution."""
+    ok, msg = security_guard.validate_dir_or_file(path)
+    if not ok:
+        return msg
     if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
-        return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1 (or run super-dev verify --test directly in CLI)."
-    return super_engine.super_verify(path, run_tests=run_tests)
+        return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1 (or run super-dev verify --run-tests in CLI)."
+    return super_engine.super_verify(msg, run_tests=run_tests)
 
 
 @server.tool()
 def super_sec_audit(path: str = ".") -> str:
-    """Run Universal SAST security audit (OWASP Top 10, SQLi, XSS, eval/shell, hardcoded secrets)."""
-    return super_engine.super_sec_audit(path)
+    """Run static pattern + Python AST security scan with explicit file coverage and error reporting."""
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return super_engine.super_sec_audit(msg) if ok else msg
 
 
 @server.tool()
 def super_web_capture(url: str, viewport: str = "desktop", output: Optional[str] = None, wait_ms: int = 3000) -> str:
-    """Capture single-viewport Playwright screenshot and detect WSOD or console/page errors."""
-    return super_engine.super_web_capture(url, output=output, viewport=viewport, wait_ms=wait_ms)
+    """Capture single-viewport Playwright screenshot with egress filtering and detect WSOD or console/page errors."""
+    return super_engine.super_web_capture(url, output=output, viewport=viewport, wait_ms=_bound_wait(wait_ms))
 
 
 @server.tool()
 def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 2000) -> str:
-    """Run Desktop+Tablet+Mobile Playwright QA with timing, 4xx/5xx, WCAG a11y checks, and optional .docx report."""
-    return super_engine.super_web_audit(url, out_docx=out_docx, wait_ms=wait_ms)
+    """Run Desktop+Tablet+Mobile Playwright QA with timing, 4xx/5xx, automated a11y screening, and optional .docx report."""
+    return super_engine.super_web_audit(url, out_docx=out_docx, wait_ms=_bound_wait(wait_ms))
 
 
 @server.tool()
 def super_api_test(url: str, method: str = "GET", data: Optional[str] = None) -> str:
-    """Test a single HTTP API endpoint for status code, latency, and JSON validity."""
+    """Test a single HTTP API endpoint (read-only by default, redirect-validated, byte-capped) for status and latency."""
     return super_engine.super_api_test(url, method=method, data=data)
 
 
@@ -73,40 +84,47 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
 
 @server.tool()
 def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500) -> str:
-    """Measure empirical p50/p95/p99 HTTP latency and error rate against an endpoint."""
-    return super_engine.super_slo_probe(url, requests_count=requests_count, p95_budget_ms=p95_budget_ms)
+    """Measure empirical p50/p95/p99 HTTP latency and error rate against an endpoint (1..100 requests)."""
+    n = max(1, min(int(requests_count), 100))
+    return super_engine.super_slo_probe(url, requests_count=n, p95_budget_ms=max(1, int(p95_budget_ms)))
 
 
 @server.tool()
 def super_git_audit(path: str = ".") -> str:
-    """Scan git diff for secrets, conflict markers, and debug leftovers."""
-    return super_engine.super_git_audit(path)
+    """Scan unstaged/staged git diffs and untracked files for secrets, conflict markers, and debug leftovers."""
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return super_engine.super_git_audit(msg) if ok else msg
 
 
 @server.tool()
 def super_diff_risk(path: str = ".") -> str:
     """Analyze git diff blast radius & risk score (LOW/MEDIUM/HIGH/CRITICAL) and recommend checks."""
-    return super_engine.super_diff_risk(path)
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return super_engine.super_diff_risk(msg) if ok else msg
 
 
 @server.tool()
 def super_ops_audit(path: str = ".") -> str:
     """Audit Dockerfile, docker-compose, and .env tracking for DevOps/SRE hygiene."""
-    return super_engine.super_ops_audit(path)
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return super_engine.super_ops_audit(msg) if ok else msg
 
 
 @server.tool()
 def super_db_check(target: str) -> str:
-    """Inspect a SQLite file or PostgreSQL DSN for unindexed foreign keys and lock contention."""
+    """Diagnostic read-only inspection of SQLite file or PostgreSQL DSN for FK indexes and lock contention."""
     return super_engine.super_db_check(target)
 
 
 @server.tool()
 def super_audit_report(path: str = ".", out_docx: Optional[str] = None, url: Optional[str] = None, run_tests: bool = False) -> str:
-    """Run unified Context + Verify + Ops + Git (+ optional Web QA) and build executive .docx report."""
+    """Run Context + Verify + Ops + Git (+ optional Web Screening) and build .docx report."""
+    ok, msg = security_guard.validate_dir_or_file(path)
+    if not ok:
+        return msg
     if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
         return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1."
-    return super_engine.super_audit_report(path, out_docx=out_docx, url=url, run_tests=run_tests)
+    return super_engine.super_audit_report(msg, out_docx=out_docx, url=url, run_tests=run_tests)
 
 
 @server.tool()
@@ -117,7 +135,7 @@ def super_blueprint(name: str, blueprint_type: str = "fullstack", stack: str = "
 
 @server.tool()
 def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
-    """Generate starter unit tests for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS."""
+    """Generate starter unit test skeletons for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS."""
     return super_engine.super_test_gen(source_file, output_path=output_path)
 
 
