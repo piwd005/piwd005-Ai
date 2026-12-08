@@ -1,0 +1,15 @@
+{
+  "name": "super_sec_audit",
+  "description": "Run static pattern + Python AST security scan with explicit file coverage and error reporting.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "super_sec_auditArguments",
+    "type": "object"
+  }
+}

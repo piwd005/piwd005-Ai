@@ -1,0 +1,27 @@
+{
+  "name": "super_slo_probe",
+  "description": "Measure empirical p50/p95/p99 HTTP latency and error rate against an endpoint (1..100 requests).",
+  "parameters": {
+    "properties": {
+      "url": {
+        "title": "Url",
+        "type": "string"
+      },
+      "requests_count": {
+        "default": 10,
+        "title": "Requests Count",
+        "type": "integer"
+      },
+      "p95_budget_ms": {
+        "default": 500,
+        "title": "P95 Budget Ms",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "title": "super_slo_probeArguments",
+    "type": "object"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "super_diff_risk",
+  "description": "Analyze git diff blast radius & risk score (LOW/MEDIUM/HIGH/CRITICAL) and recommend checks.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "super_diff_riskArguments",
+    "type": "object"
+  }
+}

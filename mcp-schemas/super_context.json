@@ -1,0 +1,15 @@
+{
+  "name": "super_context",
+  "description": "Codebase map: git branch, recent commits, stacks, entrypoints, and non-secret env template keys.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "super_contextArguments",
+    "type": "object"
+  }
+}

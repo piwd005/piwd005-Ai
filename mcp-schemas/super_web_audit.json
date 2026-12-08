@@ -1,0 +1,34 @@
+{
+  "name": "super_web_audit",
+  "description": "Run Desktop+Tablet+Mobile Playwright QA with timing, 4xx/5xx, automated a11y screening, and optional .docx report.",
+  "parameters": {
+    "properties": {
+      "url": {
+        "title": "Url",
+        "type": "string"
+      },
+      "out_docx": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Out Docx"
+      },
+      "wait_ms": {
+        "default": 2000,
+        "title": "Wait Ms",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "title": "super_web_auditArguments",
+    "type": "object"
+  }
+}

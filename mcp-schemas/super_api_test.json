@@ -1,0 +1,34 @@
+{
+  "name": "super_api_test",
+  "description": "Test a single HTTP API endpoint (read-only by default, redirect-validated, byte-capped) for status and latency.",
+  "parameters": {
+    "properties": {
+      "url": {
+        "title": "Url",
+        "type": "string"
+      },
+      "method": {
+        "default": "GET",
+        "title": "Method",
+        "type": "string"
+      },
+      "data": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Data"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "title": "super_api_testArguments",
+    "type": "object"
+  }
+}

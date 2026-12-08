@@ -1,6 +1,6 @@
 {
   "name": "odoo_version_compat_check",
-  "description": "Scan Python and XML code for cross-version breaking changes and deprecated APIs.\n\n    Args:\n        path: Path to addon directory or source file.\n        target_version: Target Odoo version (e.g. '17.0', '18.0', '19.0', '20.0').\n\n    Returns:\n        Audit report detailing version incompatibilities with exact line numbers and fixes.\n    ",
+  "description": "Static heuristic scan of Python/XML/JS code for cross-version breaking changes and deprecated APIs.",
   "parameters": {
     "properties": {
       "path": {

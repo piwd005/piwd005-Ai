@@ -1,0 +1,17 @@
+{
+  "name": "super_db_check",
+  "description": "Diagnostic read-only inspection of SQLite file or PostgreSQL DSN for FK indexes and lock contention.",
+  "parameters": {
+    "properties": {
+      "target": {
+        "title": "Target",
+        "type": "string"
+      }
+    },
+    "required": [
+      "target"
+    ],
+    "title": "super_db_checkArguments",
+    "type": "object"
+  }
+}

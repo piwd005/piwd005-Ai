@@ -1,0 +1,39 @@
+{
+  "name": "super_web_capture",
+  "description": "Capture single-viewport Playwright screenshot with egress filtering and detect WSOD or console/page errors.",
+  "parameters": {
+    "properties": {
+      "url": {
+        "title": "Url",
+        "type": "string"
+      },
+      "viewport": {
+        "default": "desktop",
+        "title": "Viewport",
+        "type": "string"
+      },
+      "output": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Output"
+      },
+      "wait_ms": {
+        "default": 3000,
+        "title": "Wait Ms",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "title": "super_web_captureArguments",
+    "type": "object"
+  }
+}

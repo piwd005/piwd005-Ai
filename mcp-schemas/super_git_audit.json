@@ -1,0 +1,15 @@
+{
+  "name": "super_git_audit",
+  "description": "Scan unstaged/staged git diffs and untracked files for secrets, conflict markers, and debug leftovers.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "super_git_auditArguments",
+    "type": "object"
+  }
+}

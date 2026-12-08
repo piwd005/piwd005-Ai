@@ -1,6 +1,6 @@
 {
   "name": "odoo_validate_xml",
-  "description": "Validate Odoo XML view/data files for XML well-formedness, root tags, and XPath validity.\n\n    Args:\n        xml_path: Absolute path to the XML file or directory containing XML views.\n\n    Returns:\n        Validation report of XML syntax, XPath expressions, and tag deprecations.\n    ",
+  "description": "Validate Odoo XML view/data files for well-formedness, tag deprecations, and XPath syntax compilation.",
   "parameters": {
     "properties": {
       "xml_path": {

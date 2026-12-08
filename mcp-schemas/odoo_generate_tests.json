@@ -1,6 +1,6 @@
 {
   "name": "odoo_generate_tests",
-  "description": "Auto-generate production-grade Odoo TransactionCase unit tests for a target model Python file.\n\n    Parses model definition, fields, and state machine methods via AST, and writes a robust\n    automated test suite covering complete lifecycle flows, cancellation policies, multi-company isolation,\n    and unassigned relational navigation.\n\n    Args:\n        model_path: Path to the Python model file.\n        output_path: Optional destination path (defaults to sibling tests/test_<clean_model>.py).\n\n    Returns:\n        Confirmation with output path and preview of generated test code.\n    ",
+  "description": "Auto-generate Odoo TransactionCase unit tests matching the model's real AST fields, states, and action methods.",
   "parameters": {
     "properties": {
       "model_path": {
@@ -18,6 +18,11 @@
         ],
         "default": null,
         "title": "Output Path"
+      },
+      "overwrite": {
+        "default": false,
+        "title": "Overwrite",
+        "type": "boolean"
       }
     },
     "required": [

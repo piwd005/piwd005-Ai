@@ -1,0 +1,15 @@
+{
+  "name": "super_ops_audit",
+  "description": "Audit Dockerfile, docker-compose, and .env tracking for DevOps/SRE hygiene.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "super_ops_auditArguments",
+    "type": "object"
+  }
+}

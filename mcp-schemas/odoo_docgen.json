@@ -1,6 +1,6 @@
 {
   "name": "odoo_docgen",
-  "description": "Auto-generate comprehensive technical markdown documentation (README.md) for an Odoo module.\n    \n    Inspects __manifest__.py, parses Python models and fields via AST, extracts state transitions,\n    generates Mermaid state diagrams, and writes a professional module specification.\n\n    Args:\n        module_path: Path to the Odoo addon module directory.\n        output_path: Optional path to write README.md (defaults to <module_path>/README.md).\n\n    Returns:\n        Structured summary with path to generated documentation and preview of contents.\n    ",
+  "description": "Auto-generate technical markdown documentation for an authorized Odoo module without overwriting README.md by default.",
   "parameters": {
     "properties": {
       "module_path": {
@@ -18,6 +18,11 @@
         ],
         "default": null,
         "title": "Output Path"
+      },
+      "overwrite": {
+        "default": false,
+        "title": "Overwrite",
+        "type": "boolean"
       }
     },
     "required": [

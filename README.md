@@ -16,9 +16,9 @@ Clone this repository onto any new machine or development environment and execut
 # 1. Clone your repository
 git clone https://github.com/piwd005/piwd005-Ai.git ~/piwd005-Ai
 
-# 2. Enter repository and run the 1-click installer (pass --with-rules to sync Antigravity, Codex & Claude rules)
+# 2. Enter repository and run the 1-click installer (--with-rules syncs rules; --with-mcp-clients also registers Codex & Claude MCP)
 cd ~/piwd005-Ai
-./install.sh --with-rules
+./install.sh --with-rules --with-mcp-clients
 ```
 
 Restart your Antigravity / AI assistant session, and all skills, MCP tools, subagents, and rules are immediately active!
@@ -33,10 +33,11 @@ Directly imported from senior engineering (`https://github.com/primacyinfotechpv
 - **Client Adapters (`adapters/`)**: Multi-client support for Antigravity (`adapters/antigravity/run.py`), Codex (`adapters/codex/`), and Claude Code (`adapters/claude-code/`), unified via `adapters/install.py`.
 - **Registry & Source Catalog (`registry/`)**: Candidate admission, route mappings (`routes.json`), source indexing (`sources.json`), and locked dependencies (`dependencies.lock.json`).
 - **Comprehensive Documentation & Evidence (`docs/` & `evaluations/`)**: Technical reports including Native Odoo testing, Odoo 20 browser verification, Indian GST & multicurrency settlement, PriERP GST/EDI sandboxes, `docs/SECURITY_NOTES.md`, and `docs/PRINCIPAL_ENGINEERING_LAWS.md`.
-- **Automated Test Suite (`tests/`)**: 38 unit & AppSec tests (35 core + 3 optional live-Odoo QA tests) covering catalog QA, security boundaries, rule budget enforcement, fixture isolation, and installation mechanics:
+- **Automated Test Suite (`tests/`)**: 44 unit & AppSec tests (41 core + 3 optional live-Odoo QA tests, `66%` plugin coverage) covering catalog QA, all 33 MCP schemas, security boundaries, rule budget enforcement, mocked Playwright/DB/API engines, and installation mechanics:
   ```bash
   python3 -m unittest discover -s tests -v
   python3 scripts/build_catalog.py --check
+  python3 scripts/build_mcp_schemas.py --check
   ```
 
 ---
@@ -186,13 +187,14 @@ super-dev blueprint OrderService --type fullstack --stack "FastAPI + React + Pos
 ```bash
 cd ~/piwd005-Ai
 git pull origin main
-./install.sh --with-rules
+./install.sh --with-rules --with-mcp-clients
 
-# Verify installation & run 38-test CI & AppSec suite:
+# Verify installation & run 44-test CI & AppSec suite:
 odoo-dev doctor
 super-dev doctor
 python3 -m unittest discover -s tests -v
 python3 scripts/build_catalog.py --check
+python3 scripts/build_mcp_schemas.py --check
 ```
 
 ### 3. Upstream Sync (`Primacy-AI-Engineering-Kit`)

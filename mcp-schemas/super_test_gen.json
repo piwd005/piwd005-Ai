@@ -1,0 +1,29 @@
+{
+  "name": "super_test_gen",
+  "description": "Generate starter unit test skeletons for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS.",
+  "parameters": {
+    "properties": {
+      "source_file": {
+        "title": "Source File",
+        "type": "string"
+      },
+      "output_path": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Output Path"
+      }
+    },
+    "required": [
+      "source_file"
+    ],
+    "title": "super_test_genArguments",
+    "type": "object"
+  }
+}

@@ -10,15 +10,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_ROOT="$HOME/.local/share/piwd005-ai/backups/$(date +%Y%m%d_%H%M%S)"
 DRY_RUN=0
 WITH_RULES=0
+WITH_MCP_CLIENTS=0
 
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
         --with-rules) WITH_RULES=1 ;;
+        --with-mcp-clients) WITH_MCP_CLIENTS=1 ;;
         -h|--help)
-            echo "Usage: ./install.sh [--dry-run] [--with-rules]"
-            echo "  --dry-run     Preview installation steps without modifying files"
-            echo "  --with-rules  Also sync global rules to ~/.gemini/GEMINI.md, ~/.codex/AGENTS.md, ~/.claude/CLAUDE.md"
+            echo "Usage: ./install.sh [--dry-run] [--with-rules] [--with-mcp-clients]"
+            echo "  --dry-run           Preview installation steps without modifying files"
+            echo "  --with-rules        Also sync global rules to ~/.gemini/GEMINI.md, ~/.codex/AGENTS.md, ~/.claude/CLAUDE.md"
+            echo "  --with-mcp-clients  Also safely merge odoo-dev & super-dev MCP servers into ~/.claude.json & ~/.codex/config.toml"
             exit 0
             ;;
         *)
@@ -302,6 +305,71 @@ os.replace(tmp2, codex_mcp)
 "
     echo "✓ Installed deep laws doc + Claude (~/.claude/mcp_config.json) & Codex (~/.codex/mcp_servers.piwd005.toml) MCP templates."
 
+    if [ "$WITH_MCP_CLIENTS" -eq 1 ]; then
+        backup_if_exists "$HOME/.claude.json"
+        backup_if_exists "$HOME/.codex/config.toml"
+        "$VENV_PY" -c "
+import json, os, re, sys, tempfile
+
+py_exec = sys.executable
+odoo_srv = os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py')
+super_srv = os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py')
+
+# 1. Atomic merge into ~/.claude.json
+claude_cfg = os.path.expanduser('~/.claude.json')
+data = {}
+if os.path.exists(claude_cfg):
+    with open(claude_cfg, 'r', encoding='utf-8') as f:
+        raw = f.read().strip()
+        data = json.loads(raw) if raw else {}
+if not isinstance(data, dict):
+    raise SystemExit(f'Existing {claude_cfg} root is not a JSON object')
+mcps = data.setdefault('mcpServers', {})
+mcps['odoo-dev'] = {'command': py_exec, 'args': [odoo_srv]}
+mcps['super-dev'] = {'command': py_exec, 'args': [super_srv]}
+payload = json.dumps(data, indent=2) + '\n'
+json.loads(payload)
+fd, tmp = tempfile.mkstemp(prefix='.claude_json_', dir=os.path.dirname(claude_cfg))
+with os.fdopen(fd, 'w', encoding='utf-8') as f:
+    f.write(payload)
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(tmp, claude_cfg)
+
+# 2. Managed block update in ~/.codex/config.toml
+codex_cfg = os.path.expanduser('~/.codex/config.toml')
+os.makedirs(os.path.dirname(codex_cfg), exist_ok=True)
+existing_toml = ''
+if os.path.exists(codex_cfg):
+    with open(codex_cfg, 'r', encoding='utf-8') as f:
+        existing_toml = f.read()
+marker_re = re.compile(r'\n?# BEGIN PIWD005-AI MCP\n.*?# END PIWD005-AI MCP\n?', re.DOTALL)
+cleaned = marker_re.sub('\n', existing_toml).rstrip()
+block = (
+    '# BEGIN PIWD005-AI MCP\n'
+    '[mcp_servers.odoo-dev]\n'
+    f'command = {json.dumps(py_exec)}\n'
+    f'args = [{json.dumps(odoo_srv)}]\n\n'
+    '[mcp_servers.super-dev]\n'
+    f'command = {json.dumps(py_exec)}\n'
+    f'args = [{json.dumps(super_srv)}]\n'
+    '# END PIWD005-AI MCP\n'
+)
+if '[mcp_servers.odoo-dev]' in cleaned or '[mcp_servers.super-dev]' in cleaned:
+    new_toml = cleaned + '\n'
+    print('ℹ Preserved existing unmanaged [mcp_servers.*] entries in ~/.codex/config.toml.')
+else:
+    new_toml = (cleaned + '\n\n' + block) if cleaned else block
+fd2, tmp2 = tempfile.mkstemp(prefix='.codex_toml_', dir=os.path.dirname(codex_cfg))
+with os.fdopen(fd2, 'w', encoding='utf-8') as f:
+    f.write(new_toml)
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(tmp2, codex_cfg)
+"
+        echo "✓ Registered MCP servers atomically for Claude Code (~/.claude.json) and Codex (~/.codex/config.toml)."
+    fi
+
     if [ "$WITH_RULES" -eq 1 ]; then
         backup_if_exists "$HOME/.gemini/GEMINI.md"
         backup_if_exists "$HOME/.gemini/config/GEMINI.md"
@@ -316,7 +384,7 @@ os.replace(tmp2, codex_mcp)
         echo "ℹ Skipped overwriting ~/.gemini/GEMINI.md, ~/.gemini/config/GEMINI.md, ~/.codex/AGENTS.md, and ~/.claude/CLAUDE.md (pass --with-rules to update global client directives)."
     fi
 else
-    echo "[DRY-RUN] Would install deep laws doc, plugin rules, client MCP templates (and global client rules if --with-rules)"
+    echo "[DRY-RUN] Would install deep laws doc, plugin rules, client MCP templates (and global rules/MCP clients if flagged)"
 fi
 
 echo ""

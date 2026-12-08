@@ -1,0 +1,44 @@
+{
+  "name": "super_audit_report",
+  "description": "Run Context + Verify + Ops + Git (+ optional Web Screening) and build .docx report.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      },
+      "out_docx": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Out Docx"
+      },
+      "url": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Url"
+      },
+      "run_tests": {
+        "default": false,
+        "title": "Run Tests",
+        "type": "boolean"
+      }
+    },
+    "title": "super_audit_reportArguments",
+    "type": "object"
+  }
+}

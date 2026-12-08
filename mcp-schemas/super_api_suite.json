@@ -1,0 +1,29 @@
+{
+  "name": "super_api_suite",
+  "description": "Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx and latency.",
+  "parameters": {
+    "properties": {
+      "base_url": {
+        "title": "Base Url",
+        "type": "string"
+      },
+      "endpoints": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Endpoints"
+      }
+    },
+    "required": [
+      "base_url"
+    ],
+    "title": "super_api_suiteArguments",
+    "type": "object"
+  }
+}

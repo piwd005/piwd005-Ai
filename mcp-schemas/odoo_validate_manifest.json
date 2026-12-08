@@ -1,6 +1,6 @@
 {
   "name": "odoo_validate_manifest",
-  "description": "Validate an Odoo __manifest__.py file for syntax, required keys, and file references.\n\n    Args:\n        manifest_path: Absolute path to __manifest__.py.\n\n    Returns:\n        Validation report indicating status, missing keys, or broken file paths.\n    ",
+  "description": "Validate an authorized Odoo __manifest__.py file for syntax, required keys, and contained file references.",
   "parameters": {
     "properties": {
       "manifest_path": {

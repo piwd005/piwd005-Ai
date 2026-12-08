@@ -1,0 +1,20 @@
+{
+  "name": "super_verify",
+  "description": "Run heuristic/AST SAST + PHP/Python syntax + native linters + gated optional test execution.",
+  "parameters": {
+    "properties": {
+      "path": {
+        "default": ".",
+        "title": "Path",
+        "type": "string"
+      },
+      "run_tests": {
+        "default": false,
+        "title": "Run Tests",
+        "type": "boolean"
+      }
+    },
+    "title": "super_verifyArguments",
+    "type": "object"
+  }
+}

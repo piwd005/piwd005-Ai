@@ -1,0 +1,9 @@
+{
+  "name": "super_doctor",
+  "description": "Run workstation diagnostic check (Python, Node, PHP, Composer, Playwright, DB, Git, Skills).",
+  "parameters": {
+    "properties": {},
+    "title": "super_doctorArguments",
+    "type": "object"
+  }
+}
