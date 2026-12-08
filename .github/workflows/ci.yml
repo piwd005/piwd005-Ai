@@ -48,9 +48,8 @@ jobs:
           python3 -m coverage run -m unittest discover -s tests -v
           python3 -m coverage report --include="plugins/*/*.py" --show-missing --fail-under=60
 
-      - name: Verify Source Catalog & MCP Schema Parity
+      - name: Verify MCP Schema Parity
         run: |
-          python3 scripts/build_catalog.py --check
           python3 scripts/build_mcp_schemas.py --check
 
       - name: Run CLI Self-Diagnostics, Static Verify & Ops Checks

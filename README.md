@@ -5,7 +5,7 @@
 
 A portable engineering rules, skills, and QA verification toolkit for AI coding assistants (**Antigravity, OpenAI Codex, Claude Code, Cursor, ChatGPT**).
 
-Built for **polyglot fullstack development**—Python/FastAPI, TypeScript/React 19/Next.js, PHP (Laravel & CodeIgniter), Android (Kotlin/Compose), PostgreSQL/SQLite, Docker/CI, and AppSec—plus optional scoped tooling and playbooks for **Odoo (18, 19, 20)** when working in Odoo repositories.
+Built for **polyglot fullstack development**—Python/FastAPI, TypeScript/React 19/Next.js, PHP (Laravel & CodeIgniter), Android (Kotlin/Compose), PostgreSQL/SQLite, Docker/CI, and AppSec—plus optional scoped tooling and skills for **Odoo (18, 19, 20)** when working in Odoo repositories.
 
 ---
 
@@ -33,7 +33,7 @@ cd ~/piwd005-Ai
 ## 🏗 Components
 
 ### 1. Two-Tier Zero-Truncation Directives (`AGENTS.md`, `GEMINI.md` & `docs/PRINCIPAL_ENGINEERING_LAWS.md`)
-- **`AGENTS.md` (~10 KB) & `GEMINI.md` (~6 KB)**: Compact, polyglot-first core rules (`<= 22 KB` enforced by CI) that fit untruncated in OpenAI Codex, Antigravity, and Claude Code. Odoo-specific rules are scoped to trigger only in Odoo repos (`__manifest__.py` / `odoo-bin`).
+- **`AGENTS.md` (~7 KB) & `GEMINI.md` (~5 KB)**: Compact, polyglot-first core rules (`<= 22 KB` enforced by CI) that fit untruncated in OpenAI Codex, Antigravity, and Claude Code. Odoo-specific rules are scoped to trigger only in Odoo repos (`__manifest__.py` / `odoo-bin`).
 - **`docs/PRINCIPAL_ENGINEERING_LAWS.md`**: On-demand deep reference for detailed CSS/TypeScript/SQL patterns and 4-stage Odoo pre-upgrade checklists.
 
 ### 2. Universal Polyglot CLI & MCP Server (`bin/super-dev` & `plugins/super-dev/`)
@@ -70,35 +70,33 @@ odoo-dev blueprint custom.maintenance
 odoo-dev scaffold custom_module --version 19.0 --model custom.module
 ```
 
-### 4. Skills Library (`skills/` — 59 Specialized Skills)
-59 modular skills covering Polyglot Architecture, FastAPI, React 19/Next.js, Laravel/CodeIgniter, Android Kotlin/Compose, PostgreSQL DBA, OWASP AppSec, DevOps/Docker, Playwright E2E, UI/UX & Responsive Design, Ponytail Anti-Bloat, and Odoo ERP workflows (including the 24-playbook `primacy-engineering` skill).
+### 4. Skills Library (`skills/` — 58 Specialized Skills)
+58 modular skills covering Polyglot Architecture, FastAPI, React 19/Next.js, Laravel/CodeIgniter, Android Kotlin/Compose, PostgreSQL DBA, OWASP AppSec, DevOps/Docker, Playwright E2E, UI/UX & Responsive Design, Ponytail Anti-Bloat, and Odoo development workflows.
 
 ### 5. Security, Schemas & Automated Verification
 - **Security Architecture**: Read [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md) for workspace containment, DNS-rebinding IP pinning, SSRF/redirect guards, env-var-only MCP credentials, secret redaction, and prompt-injection exposure boundaries.
 - **33 Live-Verified MCP Schemas (`mcp-schemas/`)**: Enforced across Python 3.12 and 3.13 via `python3 scripts/build_mcp_schemas.py --check`.
-- **Automated Test Suite (`tests/`)**: 45 unit, security, HTTP/CLI integration, and mocked browser/DB tests (42 core + 3 opt-in live-Odoo QA tests via `PRIMACY_QA_TOOLS_DIR`):
+- **Automated Test Suite (`tests/`)**: Unit, AppSec, live HTTP/CLI integration, and mocked browser/DB tests covering all 33 MCP schemas, security boundaries, and rule budget enforcement:
   ```bash
   python3 -m unittest discover -s tests -v
-  python3 scripts/build_catalog.py --check
   python3 scripts/build_mcp_schemas.py --check
   ```
 
 ---
 
-## 🔄 Multi-Workstation Sync & Client Adapters
+## 🔄 Multi-Workstation Sync
 
-- **Project-Only Skill Adapter**: Preview project-local skill installation safely via `python3 adapters/install.py --project /path/to/project --client [codex|claude-code|antigravity]` (add `--apply` after reviewing). See [`docs/INSTALLATION.md`](docs/INSTALLATION.md).
-- **Sync a Workstation**:
-  ```bash
-  cd ~/piwd005-Ai
-  git pull origin main
-  ./install.sh --dry-run
-  ./install.sh --with-rules --with-mcp-clients
-  odoo-dev doctor && super-dev doctor
-  ```
-- **Model Routing Note**: Deterministic CLI/MCP tools catch syntax, security, schema, and layout bugs reliably across all model tiers, while complex architectural design and multi-file root-cause debugging still benefit from flagship reasoning models.
+```bash
+cd ~/piwd005-Ai
+git pull origin main
+./install.sh --dry-run
+./install.sh --with-rules --with-mcp-clients
+odoo-dev doctor && super-dev doctor
+```
+
+**Model Routing Note**: Deterministic CLI/MCP tools catch syntax, security, schema, and layout bugs reliably across all model tiers, while complex architectural design and multi-file root-cause debugging still benefit from flagship reasoning models.
 
 ---
 
-## 📄 License & Provenance
-Licensed under the [MIT License](LICENSE). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for provenance and external tool license notices.
+## 📄 License
+Licensed under the [MIT License](LICENSE).

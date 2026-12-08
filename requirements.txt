@@ -1,5 +1,5 @@
 # ==============================================================================
-# piwd005-Ai AI Developer Suite & Primacy AI Engineering Kit
+# piwd005-Ai Polyglot AI Engineering Rules, Skills & QA Tooling
 # Core Python Runtime Dependencies (Compatible Bounded Versions)
 # ==============================================================================
 
