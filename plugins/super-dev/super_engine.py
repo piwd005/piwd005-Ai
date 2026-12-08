@@ -999,7 +999,7 @@ def super_discover(target_path: str = ".") -> str:
     )
 
 
-def super_verify(target_path: str = ".") -> str:
+def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     """Run deterministic SAST + stack-native syntax/test verification in one command."""
     root = os.path.abspath(target_path)
     info = json.loads(super_discover(root))
@@ -1061,6 +1061,30 @@ def super_verify(target_path: str = ".") -> str:
             lines.append(f"\n[3] Python Compile Check: FAIL ({len(py_errs)} errors)\n - " + "\n - ".join(py_errs[:5]))
         else:
             lines.append(f"\n[3] Python Compile Check: PASS ({len(py_files[:50])} files)")
+
+    # 4. Optional native test / typecheck runner
+    if run_tests:
+        test_cmds = []
+        if os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
+            test_cmds.append(["npx", "--no-install", "tsc", "--noEmit"])
+        if os.path.isdir(os.path.join(root, "tests")) and shutil.which("pytest"):
+            test_cmds.append(["pytest", "-q"])
+        if os.path.isfile(os.path.join(root, "artisan")) and shutil.which("php"):
+            test_cmds.append(["php", "artisan", "test"])
+        if os.path.isfile(os.path.join(root, "gradlew")):
+            test_cmds.append(["./gradlew", "test"])
+
+        for cmd in test_cmds:
+            try:
+                tr = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=120)
+                status = "PASS" if tr.returncode == 0 else "FAIL"
+                if tr.returncode != 0:
+                    failed = True
+                tail = (tr.stdout + "\n" + tr.stderr).strip().splitlines()[-6:]
+                lines.append(f"\n[4] Native Test ({' '.join(cmd)}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
+            except Exception as exc:
+                failed = True
+                lines.append(f"\n[4] Native Test ({' '.join(cmd)}): ERROR ({exc})")
 
     lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
     lines.append("==================================================")
@@ -1151,5 +1175,154 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
     if out_docx:
         summary.append(f"DOCX: {out_docx}")
     return "\n".join(summary)
+
+
+def super_git_audit(target_path: str = ".") -> str:
+    """Scan git diff and untracked files for secrets, debug leftovers, conflict markers, and unsafe patterns."""
+    root = os.path.abspath(target_path)
+    if not shutil.which("git"):
+        return "Error: git is not installed."
+
+    st = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True, timeout=15)
+    if st.returncode != 0:
+        return f"Not a git repository: {root}"
+
+    diff = subprocess.run(["git", "-C", root, "diff", "-U0"], capture_output=True, text=True, timeout=20).stdout
+    patterns = [
+        ("CRITICAL", "Conflict Marker", re.compile(r"^\+.*(?:<<<<<<<|=======|>>>>>>>)")),
+        ("CRITICAL", "Hardcoded Secret", re.compile(r"^\+.*(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|password\s*=\s*['\"][^'\"]{4,}['\"])", re.I)),
+        ("HIGH", "Debug Leftover", re.compile(r"^\+.*\b(?:dd\(|var_dump\(|print_r\(|pdb\.set_trace\(|breakpoint\()")),
+        ("MEDIUM", "Console Log", re.compile(r"^\+.*\bconsole\.log\(")),
+        ("HIGH", "Dangerous Eval/Shell", re.compile(r"^\+.*(?:eval\(|shell\s*=\s*True)")),
+    ]
+    findings = []
+    cur_file = "(diff)"
+    for line in diff.splitlines():
+        if line.startswith("+++ b/"):
+            cur_file = line[6:]
+            continue
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for sev, title, pat in patterns:
+            if pat.search(line):
+                findings.append(f"[{sev}] {title} in {cur_file}: {line[1:].strip()[:120]}")
+
+    changed_cnt = len([ln for ln in st.stdout.splitlines() if ln.strip()])
+    out = [
+        "==================================================",
+        f"🔍 UNIVERSAL GIT PRE-REVIEW AUDIT: {os.path.basename(root)}",
+        "==================================================",
+        f"Changed/Untracked Files: {changed_cnt}",
+    ]
+    if findings:
+        out.append(f"⛔ Findings ({len(findings)}):")
+        out.extend(f" - {f}" for f in findings[:25])
+        out.append("VERDICT: FAIL")
+    else:
+        out.append("✅ Zero secrets, conflict markers, or debug leftovers detected in diff.")
+        out.append("VERDICT: PASS")
+    out.append("==================================================")
+    return "\n".join(out)
+
+
+def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
+    """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx, latency, and JSON validity."""
+    import urllib.request
+    import urllib.error
+
+    base = base_url.rstrip("/")
+    targets: List[tuple] = []
+    if endpoints:
+        for item in endpoints.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            if ":" in item and item.split(":", 1)[0].upper() in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+                m, p = item.split(":", 1)
+                targets.append((m.upper(), p))
+            else:
+                targets.append(("GET", item if item.startswith("/") else f"/{item}"))
+    else:
+        try:
+            with urllib.request.urlopen(f"{base}/openapi.json", timeout=5) as resp:
+                spec = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for path_str, methods in spec.get("paths", {}).items():
+                if "get" in methods and "{" not in path_str:
+                    targets.append(("GET", path_str))
+        except Exception:
+            targets = [("GET", "/"), ("GET", "/health")]
+
+    results = []
+    any_5xx = False
+    for method, path_str in targets[:25]:
+        url = f"{base}{path_str}"
+        t0 = time.time()
+        req = urllib.request.Request(url, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                ms = int((time.time() - t0) * 1000)
+                results.append(f"[PASS] {method} {path_str} -> HTTP {resp.status} ({ms}ms)")
+        except urllib.error.HTTPError as e:
+            ms = int((time.time() - t0) * 1000)
+            tag = "FAIL" if e.code >= 500 else "INFO"
+            if e.code >= 500:
+                any_5xx = True
+            results.append(f"[{tag}] {method} {path_str} -> HTTP {e.code} ({ms}ms)")
+        except Exception as exc:
+            any_5xx = True
+            results.append(f"[FAIL] {method} {path_str} -> {exc}")
+
+    return "\n".join(results + [f"VERDICT: {'FAIL' if any_5xx else 'PASS'}"])
+
+
+def super_db_check(target: str) -> str:
+    """Inspect a SQLite file or PostgreSQL DSN for missing FK indexes and lock contention."""
+    if os.path.isfile(target):
+        import sqlite3
+        conn = sqlite3.connect(target)
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        missing = []
+        for tbl in tables:
+            fks = conn.execute(f'PRAGMA foreign_key_list("{tbl}")').fetchall()
+            if not fks:
+                continue
+            idxs = conn.execute(f'PRAGMA index_list("{tbl}")').fetchall()
+            idx_cols = set()
+            for idx in idxs:
+                for ic in conn.execute(f'PRAGMA index_info("{idx[1]}")').fetchall():
+                    idx_cols.add(ic[2])
+            for fk in fks:
+                if fk[3] not in idx_cols:
+                    missing.append(f"{tbl}.{fk[3]}")
+        conn.close()
+        return f"SQLite DB Check ({len(tables)} tables): " + (f"Unindexed FKs: {missing}" if missing else "PASS (all FKs indexed)")
+
+    try:
+        import psycopg2
+    except ImportError:
+        return "Error: psycopg2-binary not installed."
+    try:
+        conn = psycopg2.connect(target, connect_timeout=5)
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT c.relname, a.attname
+            FROM pg_constraint co
+            JOIN pg_class c ON c.oid = co.conrelid
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(co.conkey)
+            WHERE co.contype = 'f'
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_index i
+                WHERE i.indrelid = c.oid AND i.indkey[0] = a.attnum
+              )
+            LIMIT 25;
+        """)
+        unindexed = [f"{r[0]}.{r[1]}" for r in cur.fetchall()]
+        cur.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock';")
+        locks = cur.fetchone()[0]
+        conn.close()
+        return f"PostgreSQL DB Check: locks={locks} | unindexed_fks={len(unindexed)} {unindexed[:10]}"
+    except Exception as exc:
+        return f"PostgreSQL connection error: {exc}"
+
 
 

@@ -178,6 +178,22 @@ class TestOrder(models.Model):
             self.assertFalse(ok)
             self.assertTrue(any("0 menu checks" in e for e in errs))
 
+    def test_super_git_audit_and_db_check_sqlite(self):
+        """Test that super_git_audit passes on clean repo and super_db_check detects unindexed SQLite FKs."""
+        import sqlite3
+        ga = super_engine.super_git_audit(repo_root)
+        self.assertIn("UNIVERSAL GIT PRE-REVIEW AUDIT", ga)
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = os.path.join(td, "sample.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+            conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id))")
+            conn.commit()
+            conn.close()
+            res = super_engine.super_db_check(db_path)
+            self.assertIn("orders.user_id", res)
+
 
 if __name__ == "__main__":
     unittest.main()

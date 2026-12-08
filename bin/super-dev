@@ -81,6 +81,7 @@ def main():
     # 8. verify
     p_ver = subparsers.add_parser("verify", help="Run deterministic SAST + PHP/Python syntax & stack verification in one command")
     p_ver.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+    p_ver.add_argument("--run-tests", action="store_true", help="Also execute detected native tests/typecheck (pytest, tsc, artisan, gradlew)")
 
     # 9. web-audit
     p_wa = subparsers.add_parser("web-audit", help="Multi-viewport Playwright QA (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) + optional .docx report")
@@ -88,7 +89,20 @@ def main():
     p_wa.add_argument("--out", default=None, help="Optional .docx report output path")
     p_wa.add_argument("--wait", type=int, default=2000, help="Wait time in ms per viewport (default: 2000)")
 
-    # 10. odoo (Delegates to bin/odoo-dev)
+    # 10. git-audit
+    p_ga = subparsers.add_parser("git-audit", help="Scan git diff for secrets, conflict markers, and debug leftovers")
+    p_ga.add_argument("path", default=".", nargs="?", help="Git repository path (default: .)")
+
+    # 11. api-suite
+    p_as = subparsers.add_parser("api-suite", help="Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx and latency")
+    p_as.add_argument("base_url", help="Base API URL (e.g. http://localhost:8000)")
+    p_as.add_argument("--endpoints", default=None, help="Optional comma-separated endpoints (e.g. GET:/health,GET:/api/items)")
+
+    # 12. db-check
+    p_db = subparsers.add_parser("db-check", help="Check SQLite file or PostgreSQL DSN for unindexed foreign keys and lock contention")
+    p_db.add_argument("target", help="SQLite file path or PostgreSQL DSN")
+
+    # 13. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
@@ -112,7 +126,7 @@ def main():
     elif args.command == "discover":
         print(super_engine.super_discover(os.path.abspath(args.path)))
     elif args.command == "verify":
-        out = super_engine.super_verify(os.path.abspath(args.path))
+        out = super_engine.super_verify(os.path.abspath(args.path), args.run_tests)
         print(out)
         if "OVERALL VERIFY VERDICT: FAIL" in out:
             sys.exit(1)
@@ -121,6 +135,18 @@ def main():
         print(out)
         if "VERDICT: FAIL" in out:
             sys.exit(1)
+    elif args.command == "git-audit":
+        out = super_engine.super_git_audit(os.path.abspath(args.path))
+        print(out)
+        if "VERDICT: FAIL" in out:
+            sys.exit(1)
+    elif args.command == "api-suite":
+        out = super_engine.super_api_suite(args.base_url, args.endpoints)
+        print(out)
+        if "VERDICT: FAIL" in out:
+            sys.exit(1)
+    elif args.command == "db-check":
+        print(super_engine.super_db_check(args.target))
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):
