@@ -103,6 +103,7 @@ Never report a `.docx` file as finalized without verifying on disk after the las
 
 To avoid rewriting boilerplate and guarantee High-grade accuracy even on `Low`/`Medium` models:
 1. **Run `odoo-dev uat-discover <module_path>` FIRST**: Auto-discovers workspace DB/port config plus 100% of `<menuitem>` entries, actions, and reports in one JSON output (zero manual guesswork).
-2. **Import `OdooUATSession` (`scripts/odoo_playwright_helper.py`)**: Pre-built login, `open_app`, `click_menu`, `select_m2o`, `select_option` (`o_select_menu`), `check_ui_errors` (`.o_technical_modal` + `See technical details` + `Missing required fields` toasts), `save_form`, and `check_mobile_overflow`.
-3. **Import `UATDocxReport` (`scripts/odoo_docx_builder.py`)**: Pre-styled `#1B365D` Navy tables, alternating rows, `PASS`/`FAIL`/`BLOCKED`/`INFO` color badges, `add_evidence`, and `save_and_verify`.
-4. **Run `odoo-dev uat-verify <results.json> <report.docx>` LAST**: Automated gatekeeper that fails (`exit 1`) on `0`-step runs, missing screenshots, masked dialog/toast errors, stale `.docx` timestamps, or empty `word/media/`. Never report done if `uat-verify` fails.
+2. **Run `odoo-dev uat-run <module_path> --out <report.docx>` for Baseline Coverage**: Automatically tests 100% of discovered menus, `390x844` mobile overflow, console/modal errors, captures PNGs, and builds the styled baseline `.docx`.
+3. **Import `OdooUATSession` (`scripts/odoo_playwright_helper.py`)**: Add module-specific create/save/workflow/wizard/cross-module tests on top of the baseline (handles `o_select_menu`, `.o_technical_modal` + `See technical details`, `Missing required fields` toasts).
+4. **Import `UATDocxReport` (`scripts/odoo_docx_builder.py`)**: Rebuild final `.docx` with all workflow results, root-cause `file:line` analysis, and `view_file`-verified pictures via `add_evidence` + `save_and_verify`.
+5. **Run `odoo-dev uat-verify <results.json> <report.docx>` LAST**: Automated gatekeeper that fails (`exit 1`) on `0`-step runs, missing screenshots, masked dialog/toast errors, stale `.docx` timestamps, or empty `word/media/`. Never report done if `uat-verify` fails.

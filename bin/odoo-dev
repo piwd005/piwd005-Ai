@@ -136,6 +136,17 @@ def main():
     p_uv.add_argument("report_docx", help="Path to generated .docx report")
     p_uv.add_argument("--shot-dir", default=None, help="Optional screenshot directory override")
 
+    # 20. uat-run
+    p_ur = subparsers.add_parser("uat-run", help="Turnkey generic Odoo UAT: tests 100% menus, mobile 390x844, captures PNGs, builds .docx")
+    p_ur.add_argument("path", default=".", nargs="?", help="Path to Odoo addon module folder")
+    p_ur.add_argument("--url", default=None, help="Odoo base URL (auto-discovered if omitted)")
+    p_ur.add_argument("--db", default=None, help="Database name (auto-discovered if omitted)")
+    p_ur.add_argument("--login", default="admin", help="Odoo login (default: admin)")
+    p_ur.add_argument("--password", default="admin", help="Odoo password (default: admin)")
+    p_ur.add_argument("--app", default=None, help="App switcher label override")
+    p_ur.add_argument("--out", default=None, help="Output .docx path")
+    p_ur.add_argument("--work-dir", default=None, help="Scratch directory for shots and JSON")
+
     args = parser.parse_args()
 
     if args.command == "lint":
@@ -176,7 +187,7 @@ def main():
         print(mcp_server.odoo_docgen(os.path.abspath(args.path), os.path.abspath(args.output) if args.output else None))
     elif args.command == "test-gen":
         print(mcp_server.odoo_generate_tests(os.path.abspath(args.path), os.path.abspath(args.output) if args.output else None))
-    elif args.command in ("uat-discover", "uat-verify"):
+    elif args.command in ("uat-discover", "uat-verify", "uat-run"):
         import json
         for sp in (
             os.path.join(repo_root, "skills", "odoo-uat-reporter", "scripts"),
@@ -187,6 +198,9 @@ def main():
         if args.command == "uat-discover":
             from discover_module import discover_module
             print(json.dumps(discover_module(os.path.abspath(args.path)), indent=2))
+        elif args.command == "uat-run":
+            from run_generic_uat import run_uat
+            sys.exit(run_uat(os.path.abspath(args.path), args.url, args.db, args.login, args.password, args.app, args.out, args.work_dir))
         else:
             from verify_uat_output import verify_uat_output
             ok, errs = verify_uat_output(os.path.abspath(args.results_json), os.path.abspath(args.report_docx), args.shot_dir)
