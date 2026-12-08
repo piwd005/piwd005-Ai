@@ -18,41 +18,61 @@ if ! command -v python3 &>/dev/null; then
 fi
 echo "✓ Python 3 detected: $(python3 --version)"
 
-# 2. Install Required Python Libraries
+# 2. Install Required Python Libraries into an isolated venv (fallback to --user if venv unavailable)
 echo ""
 echo "📦 Step 1: Installing Python Libraries (Odoo RPC, MCP, Document Readers, Linters)..."
-python3 -m pip install --user --break-system-packages \
-    pylint-odoo \
-    odoorpc \
-    mcp \
-    pandas \
-    "openpyxl>=3.1.5" \
-    python-docx \
-    pypdf \
-    Pillow \
-    pytest \
-    coverage \
-    playwright \
-    psycopg2-binary 2>/dev/null || \
-python3 -m pip install --user \
-    pylint-odoo \
-    odoorpc \
-    mcp \
-    pandas \
-    "openpyxl>=3.1.5" \
-    python-docx \
-    pypdf \
-    Pillow \
-    pytest \
-    coverage \
-    playwright \
-    psycopg2-binary
+VENV_DIR="$HOME/.local/share/piwd005-ai/venv"
+VENV_PY="$VENV_DIR/bin/python3"
+if python3 -m venv "$VENV_DIR" 2>/dev/null; then
+    "$VENV_PY" -m pip install --upgrade pip >/dev/null 2>&1 || true
+    "$VENV_PY" -m pip install \
+        pylint-odoo \
+        odoorpc \
+        mcp \
+        pandas \
+        "openpyxl>=3.1.5" \
+        python-docx \
+        pypdf \
+        Pillow \
+        pytest \
+        coverage \
+        playwright \
+        psycopg2-binary
+else
+    VENV_PY="$(command -v python3)"
+    "$VENV_PY" -m pip install --user \
+        pylint-odoo \
+        odoorpc \
+        mcp \
+        pandas \
+        "openpyxl>=3.1.5" \
+        python-docx \
+        pypdf \
+        Pillow \
+        pytest \
+        coverage \
+        playwright \
+        psycopg2-binary || \
+    "$VENV_PY" -m pip install --user --break-system-packages \
+        pylint-odoo \
+        odoorpc \
+        mcp \
+        pandas \
+        "openpyxl>=3.1.5" \
+        python-docx \
+        pypdf \
+        Pillow \
+        pytest \
+        coverage \
+        playwright \
+        psycopg2-binary
+fi
 
-echo "✓ Python libraries installed successfully."
+echo "✓ Python libraries installed successfully ($VENV_PY)."
 
 # Install Playwright browser binary
 echo "🌐 Installing Playwright Chromium browser binary for visual verification..."
-python3 -m playwright install chromium 2>/dev/null || true
+"$VENV_PY" -m playwright install chromium 2>/dev/null || true
 echo "✓ Chromium browser ready."
 
 # 3. Create Target Directories
@@ -80,26 +100,32 @@ echo "✓ Plugins installed in ~/.gemini/config/plugins/"
 
 # 6. Configure Global MCP Servers (odoo-dev + super-dev)
 echo "⚙️ Step 5: Registering MCP Servers in ~/.gemini/config/mcp_config.json..."
-python3 -c "
-import json, os
+"$VENV_PY" -c "
+import json, os, shutil, sys, time
 
 cfg_path = os.path.expanduser('~/.gemini/config/mcp_config.json')
 os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
-try:
-    with open(cfg_path, 'r') as f:
-        data = json.load(f)
-except Exception:
-    data = {}
+data = {}
+if os.path.exists(cfg_path):
+    shutil.copy2(cfg_path, f'{cfg_path}.bak.{int(time.time())}')
+    try:
+        with open(cfg_path, 'r', encoding='utf-8') as f:
+            raw = f.read().strip()
+            data = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        print(f'❌ Error: Existing {cfg_path} contains invalid JSON ({exc}). Aborting merge to avoid data loss.', file=sys.stderr)
+        sys.exit(1)
 servers = data.setdefault('mcpServers', {})
+py_exec = sys.executable
 servers['odoo-dev'] = {
-    'command': '/usr/bin/python3',
+    'command': py_exec,
     'args': [os.path.expanduser('~/.gemini/config/plugins/odoo-dev/mcp_server.py')]
 }
 servers['super-dev'] = {
-    'command': '/usr/bin/python3',
+    'command': py_exec,
     'args': [os.path.expanduser('~/.gemini/config/plugins/super-dev/mcp_server.py')]
 }
-with open(cfg_path, 'w') as f:
+with open(cfg_path, 'w', encoding='utf-8') as f:
     json.dump(data, f, indent=2)
 "
 echo "✓ Global MCP servers (odoo-dev + super-dev) registered."
@@ -123,7 +149,7 @@ echo "✓ CLI tools installed at ~/.local/bin/"
 
 # 8. Dump MCP tool schemas (odoo-dev + super-dev)
 echo "📋 Step 7: Generating MCP Tool Schemas..."
-python3 -c "
+"$VENV_PY" -c "
 import asyncio, importlib.util, json, os
 
 def load_mod(name, path):

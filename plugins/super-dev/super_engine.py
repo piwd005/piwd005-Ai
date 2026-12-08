@@ -12,9 +12,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
+
+_CUR_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CUR_DIR not in sys.path:
+    sys.path.insert(0, _CUR_DIR)
+import security_guard
 
 # Optional dependencies handled defensively
 try:
@@ -225,17 +231,38 @@ class SecurityVisitor(ast.NodeVisitor):
                     "type": "Insecure Deserialization",
                     "message": "Use of unsafe 'pickle.loads()'. Deserializing untrusted data can lead to arbitrary remote code execution."
                 })
+            elif isinstance(val, ast.Name) and val.id == "yaml" and func_name == "load":
+                loader_safe = any(
+                    kw.arg == "Loader" and "SafeLoader" in ast.dump(kw.value)
+                    for kw in getattr(node, "keywords", [])
+                )
+                if not loader_safe:
+                    self.findings.append({
+                        "severity": "HIGH",
+                        "line": node.lineno,
+                        "type": "Insecure Deserialization",
+                        "message": "Use of 'yaml.load()' without SafeLoader. Use 'yaml.safe_load()' instead."
+                    })
 
-        # 3. Command injection via os.system or subprocess without shell=False
-        if func_name in ("system", "popen") and isinstance(getattr(node, 'func', None), ast.Attribute):
+        # 3. Command injection via os.system / os.popen / os.exec* or subprocess(..., shell=True)
+        if isinstance(getattr(node, 'func', None), ast.Attribute):
             val = getattr(node.func, 'value', None)
-            if isinstance(val, ast.Name) and val.id == "os":
+            if isinstance(val, ast.Name) and val.id == "os" and (func_name in ("system", "popen") or func_name.startswith("exec")):
                 self.findings.append({
                     "severity": "HIGH",
                     "line": node.lineno,
                     "type": "Command Injection",
                     "message": f"Use of unescaped 'os.{func_name}()'. Use 'subprocess.run()' with arguments list and 'shell=False'."
                 })
+            elif isinstance(val, ast.Name) and val.id == "subprocess" and func_name in ("run", "Popen", "call", "check_call", "check_output"):
+                for kw in getattr(node, "keywords", []):
+                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        self.findings.append({
+                            "severity": "CRITICAL",
+                            "line": node.lineno,
+                            "type": "Command Injection",
+                            "message": f"Use of 'subprocess.{func_name}(..., shell=True)'. Pass argv list with 'shell=False'."
+                        })
 
         # 4. SQL Injection via string interpolation in execute()
         if func_name == "execute":
@@ -385,6 +412,10 @@ def super_web_capture(
     if not PLAYWRIGHT_AVAILABLE:
         return "Error: Playwright is not installed. Run 'pip install playwright && playwright install chromium'."
 
+    ok_url, url_msg = security_guard.validate_url(url)
+    if not ok_url:
+        return url_msg
+
     viewports = {
         "desktop": {"width": 1920, "height": 1080},
         "tablet": {"width": 768, "height": 1024},
@@ -393,7 +424,15 @@ def super_web_capture(
     vp = viewports.get(viewport.lower(), viewports["desktop"])
 
     if not output:
-        output = f"/tmp/super_web_{viewport}_{int(time.time())}.png"
+        tmp_shot = tempfile.NamedTemporaryFile(prefix=f"super_web_{viewport}_", suffix=".png", delete=False)
+        output = tmp_shot.name
+        tmp_shot.close()
+    else:
+        ok_out, out_msg = security_guard.validate_write_path(output, screenshot_only=True)
+        if not ok_out:
+            return out_msg
+        output = out_msg
+        os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
 
     console_errors = []
     page_errors = []
@@ -408,8 +447,8 @@ def super_web_capture(
             )
             page = context.new_page()
 
-            page.on("console", lambda msg: console_errors.append(f"[{msg.type}] {msg.text}") if msg.type in ("error", "warning") else None)
-            page.on("pageerror", lambda err: page_errors.append(str(err)))
+            page.on("console", lambda msg: console_errors.append(f"[{msg.type}] {security_guard.redact_secrets(msg.text)}") if msg.type in ("error", "warning") else None)
+            page.on("pageerror", lambda err: page_errors.append(security_guard.redact_secrets(str(err))))
 
             # Navigate
             response = page.goto(url, wait_until="networkidle", timeout=30000)
@@ -465,13 +504,27 @@ def super_web_capture(
 # 4. Universal API Contract & Latency Tester
 # ==============================================================================
 
-def super_api_test(url: str, method: str = "GET", headers: Optional[Dict[str, str]] = None, data: Optional[str] = None) -> str:
+def super_api_test(
+    url: str,
+    method: str = "GET",
+    headers: Optional[Dict[str, str]] = None,
+    data: Optional[str] = None,
+    allow_mutating: bool = False,
+) -> str:
     """Send an HTTP request to an API endpoint and measure status, response time, and JSON validity."""
+    ok_url, url_msg = security_guard.validate_url(url)
+    if not ok_url:
+        return url_msg
+
+    eff_method = (method or "GET").upper()
+    if eff_method not in ("GET", "HEAD", "OPTIONS") and not (allow_mutating or os.environ.get("PIWD005_ALLOW_MUTATING_HTTP") == "1"):
+        return f"Safety Block: Mutating HTTP method '{eff_method}' is blocked by default. Pass allow_mutating=True or set PIWD005_ALLOW_MUTATING_HTTP=1."
+
     if not headers:
         headers = {"User-Agent": "SuperAI-API-Tester/1.0", "Accept": "application/json"}
 
     req_data = data.encode("utf-8") if data else None
-    req = urllib.request.Request(url, data=req_data, headers=headers, method=method.upper())
+    req = urllib.request.Request(url, data=req_data, headers=headers, method=eff_method)
 
     start_time = time.time()
     try:
@@ -484,15 +537,15 @@ def super_api_test(url: str, method: str = "GET", headers: Optional[Dict[str, st
         try:
             parsed_json = json.loads(raw_body)
             is_json = True
-            preview = json.dumps(parsed_json, indent=2)[:500]
+            preview = security_guard.redact_secrets(json.dumps(parsed_json, indent=2)[:500])
         except Exception:
-            preview = raw_body[:500]
+            preview = security_guard.redact_secrets(raw_body[:500])
 
         report = [
             "==================================================",
             "⚡ UNIVERSAL API ENDPOINT TEST REPORT",
             "==================================================",
-            f"Target: {method.upper()} {url}",
+            f"Target: {eff_method} {url}",
             f"HTTP Status: {status} OK",
             f"Latency: {latency_ms:.2f} ms",
             f"Payload Type: {'JSON (Valid)' if is_json else 'Raw / HTML / PlainText'}",
@@ -505,9 +558,9 @@ def super_api_test(url: str, method: str = "GET", headers: Optional[Dict[str, st
 
     except urllib.error.HTTPError as e:
         latency_ms = (time.time() - start_time) * 1000
-        return f"HTTP Error {e.code}: {e.reason} (Latency: {latency_ms:.2f} ms)"
+        return f"HTTP Error {e.code}: {security_guard.redact_secrets(str(e.reason))} (Latency: {latency_ms:.2f} ms)"
     except Exception as e:
-        return f"API Request Failed: {str(e)}"
+        return f"API Request Failed: {security_guard.redact_secrets(str(e))}"
 
 
 # ==============================================================================
@@ -1110,15 +1163,33 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     return "\n".join(lines)
 
 
-def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 2000) -> str:
+def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 2000, shot_dir: Optional[str] = None) -> str:
     """Multi-viewport Playwright QA audit (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) with optional .docx report."""
     if not PLAYWRIGHT_AVAILABLE:
         return "Error: Playwright is not installed. Run 'pip install playwright && playwright install chromium'."
 
+    ok_url, url_msg = security_guard.validate_url(url)
+    if not ok_url:
+        return url_msg
+
+    if out_docx:
+        ok_doc, doc_msg = security_guard.validate_write_path(out_docx)
+        if not ok_doc:
+            return doc_msg
+        out_docx = doc_msg
+
+    work_shot_dir = shot_dir or tempfile.mkdtemp(prefix="super_audit_")
+    if shot_dir:
+        ok_sd, sd_msg = security_guard.validate_write_path(shot_dir, screenshot_only=True)
+        if not ok_sd:
+            return sd_msg
+        work_shot_dir = sd_msg
+        os.makedirs(work_shot_dir, exist_ok=True)
+
     viewports = [
-        ("Desktop", 1440, 900, "/tmp/super_audit_desktop.png"),
-        ("Tablet", 768, 1024, "/tmp/super_audit_tablet.png"),
-        ("Mobile", 390, 844, "/tmp/super_audit_mobile.png"),
+        ("Desktop", 1440, 900, os.path.join(work_shot_dir, "super_audit_desktop.png")),
+        ("Tablet", 768, 1024, os.path.join(work_shot_dir, "super_audit_tablet.png")),
+        ("Mobile", 390, 844, os.path.join(work_shot_dir, "super_audit_mobile.png")),
     ]
     rows = []
     page_errors: List[str] = []
@@ -1134,8 +1205,8 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
             for label, w, h, shot_path in viewports:
                 context = browser.new_context(viewport={"width": w, "height": h})
                 page = context.new_page()
-                page.on("pageerror", lambda err: page_errors.append(f"[{label}] {err}"))
-                page.on("console", lambda msg: console_errors.append(f"[{label}] {msg.text}") if msg.type == "error" else None)
+                page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {security_guard.redact_secrets(str(err))}"))
+                page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {security_guard.redact_secrets(msg.text)}") if msg.type == "error" else None)
 
                 def _on_resp(r, lbl=label):
                     if r.status >= 500:
@@ -1177,7 +1248,7 @@ def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 200
                 context.close()
             browser.close()
     except Exception as exc:
-        return f"Error during multi-viewport web audit of '{url}': {exc}"
+        return f"Error during multi-viewport web audit of '{url}': {security_guard.redact_secrets(str(exc))}"
 
     if page_errors or http_5xx:
         any_fail = True
@@ -1256,7 +1327,8 @@ def super_git_audit(target_path: str = ".") -> str:
             continue
         for sev, title, pat in patterns:
             if pat.search(line):
-                findings.append(f"[{sev}] {title} in {cur_file}: {line[1:].strip()[:120]}")
+                snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security_guard.redact_secrets(line[1:].strip()[:120])
+                findings.append(f"[{sev}] {title} in {cur_file}: {snippet}")
 
     changed_cnt = len([ln for ln in st.stdout.splitlines() if ln.strip()])
     out = [
@@ -1276,11 +1348,16 @@ def super_git_audit(target_path: str = ".") -> str:
     return "\n".join(out)
 
 
-def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
+def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutating: bool = False) -> str:
     """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx, latency, and JSON validity."""
     import urllib.request
     import urllib.error
 
+    ok_base, base_msg = security_guard.validate_url(base_url)
+    if not ok_base:
+        return base_msg
+
+    allow_mut = allow_mutating or os.environ.get("PIWD005_ALLOW_MUTATING_HTTP") == "1"
     base = base_url.rstrip("/")
     targets: List[tuple] = []
     if endpoints:
@@ -1288,9 +1365,12 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
             item = item.strip()
             if not item:
                 continue
-            if ":" in item and item.split(":", 1)[0].upper() in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+            if ":" in item and item.split(":", 1)[0].upper() in ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"):
                 m, p = item.split(":", 1)
-                targets.append((m.upper(), p))
+                m = m.upper()
+                if m not in ("GET", "HEAD", "OPTIONS") and not allow_mut:
+                    return f"Safety Block: Mutating HTTP method '{m}' in endpoints is blocked by default. Pass allow_mutating=True or set PIWD005_ALLOW_MUTATING_HTTP=1."
+                targets.append((m, p if p.startswith("/") else f"/{p}"))
             else:
                 targets.append(("GET", item if item.startswith("/") else f"/{item}"))
     else:
@@ -1307,6 +1387,11 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
     any_5xx = False
     for method, path_str in targets[:25]:
         url = f"{base}{path_str}"
+        ok_u, u_msg = security_guard.validate_url(url)
+        if not ok_u:
+            any_5xx = True
+            results.append(f"[FAIL] {method} {path_str} -> {u_msg}")
+            continue
         t0 = time.time()
         req = urllib.request.Request(url, method=method)
         try:
@@ -1321,7 +1406,7 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
             results.append(f"[{tag}] {method} {path_str} -> HTTP {e.code} ({ms}ms)")
         except Exception as exc:
             any_5xx = True
-            results.append(f"[FAIL] {method} {path_str} -> {exc}")
+            results.append(f"[FAIL] {method} {path_str} -> {security_guard.redact_secrets(str(exc))}")
 
     return "\n".join(results + [f"VERDICT: {'FAIL' if any_5xx else 'PASS'}"])
 
@@ -1329,8 +1414,11 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
 def super_db_check(target: str) -> str:
     """Inspect a SQLite file or PostgreSQL DSN for missing FK indexes and lock contention."""
     if os.path.isfile(target):
+        ok_db, db_msg = security_guard.validate_read_path(target)
+        if not ok_db:
+            return db_msg
         import sqlite3
-        conn = sqlite3.connect(target)
+        conn = sqlite3.connect(f"file:{db_msg}?mode=ro", uri=True)
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
         missing = []
         for tbl in tables:
@@ -1348,12 +1436,28 @@ def super_db_check(target: str) -> str:
         conn.close()
         return f"SQLite DB Check ({len(tables)} tables): " + (f"Unindexed FKs: {missing}" if missing else "PASS (all FKs indexed)")
 
+    pg_host = None
+    if target.startswith(("postgres://", "postgresql://")):
+        pg_host = urlparse(target).hostname
+    else:
+        m = re.search(r"(?:^|\s)host\s*=\s*([^\s]+)", target)
+        pg_host = m.group(1).strip("'\"") if m else "localhost"
+    if not pg_host:
+        return "Security Block: Could not determine PostgreSQL host from DSN."
+    ok_host, host_msg = security_guard.validate_host(pg_host, allowlist_env="PIWD005_DB_HOSTS")
+    if not ok_host:
+        return host_msg
+
     try:
         import psycopg2
     except ImportError:
         return "Error: psycopg2-binary not installed."
     try:
-        conn = psycopg2.connect(target, connect_timeout=5)
+        conn = psycopg2.connect(
+            target,
+            connect_timeout=5,
+            options="-c default_transaction_read_only=on -c statement_timeout=10000",
+        )
         cur = conn.cursor()
         cur.execute("""
             SELECT c.relname, a.attname
@@ -1373,7 +1477,7 @@ def super_db_check(target: str) -> str:
         conn.close()
         return f"PostgreSQL DB Check: locks={locks} | unindexed_fks={len(unindexed)} {unindexed[:10]}"
     except Exception as exc:
-        return f"PostgreSQL connection error: {exc}"
+        return f"PostgreSQL connection error: {security_guard.redact_secrets(str(exc))}"
 
 
 def super_context(target_path: str = ".") -> str:
@@ -1467,9 +1571,10 @@ def super_ops_audit(target_path: str = ".") -> str:
 
 def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
     """Generate starter unit test skeletons for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS."""
-    src = os.path.abspath(source_file)
-    if not os.path.isfile(src):
-        return f"Error: Source file not found: {src}"
+    ok_src, src_msg = security_guard.validate_read_path(source_file)
+    if not ok_src:
+        return src_msg
+    src = src_msg
 
     ext = os.path.splitext(src)[1].lower()
     base = os.path.splitext(os.path.basename(src))[0]
@@ -1503,6 +1608,10 @@ def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
 
     content = "\n".join(out) + "\n"
     if output_path:
+        ok_dst, dst_msg = security_guard.validate_write_path(dest, must_not_exist=True)
+        if not ok_dst:
+            return dst_msg
+        dest = dst_msg
         os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
             f.write(content)
@@ -1518,11 +1627,18 @@ def super_audit_report(
 ) -> str:
     """Unified one-command Polyglot Engineering Audit & Executive .docx Report (Context + Verify + Ops + Git + Optional Web)."""
     root = os.path.abspath(target_path)
+    if out_docx:
+        ok_doc, doc_msg = security_guard.validate_write_path(out_docx)
+        if not ok_doc:
+            return doc_msg
+        out_docx = doc_msg
+
     ctx = json.loads(super_context(root))
     ver_out = super_verify(root, run_tests=run_tests)
     ops_out = super_ops_audit(root)
     git_out = super_git_audit(root)
-    web_out = super_web_audit(url) if url else None
+    shot_dir = tempfile.mkdtemp(prefix="super_audit_") if url else None
+    web_out = super_web_audit(url, shot_dir=shot_dir) if url else None
 
     ver_status = "FAIL" if "OVERALL VERIFY VERDICT: FAIL" in ver_out else "PASS"
     ops_status = "FAIL" if "VERDICT: FAIL" in ops_out else "PASS"
@@ -1536,7 +1652,12 @@ def super_audit_report(
         return lns[idx] if len(lns) > abs(idx) else lns[-1]
 
     overall = "FAIL" if "FAIL" in (ver_status, ops_status, git_status, web_status) else "PASS"
-    dest = out_docx or f"/tmp/{os.path.basename(root)}_Engineering_Audit_Report.docx"
+    if out_docx:
+        dest = out_docx
+    else:
+        tmp_doc = tempfile.NamedTemporaryFile(prefix=f"{os.path.basename(root)}_Audit_", suffix=".docx", delete=False)
+        dest = tmp_doc.name
+        tmp_doc.close()
 
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     for sp in (
@@ -1575,9 +1696,10 @@ def super_audit_report(
         ],
         [2.2, 5.0],
     )
-    if web_out:
+    if web_out and shot_dir:
         rep.add_heading("3. Multi-Viewport Visual Evidence")
-        for lbl, shot in [("Desktop (1440x900)", "/tmp/super_audit_desktop.png"), ("Tablet (768x1024)", "/tmp/super_audit_tablet.png"), ("Mobile (390x844)", "/tmp/super_audit_mobile.png")]:
+        for lbl, fn in [("Desktop (1440x900)", "super_audit_desktop.png"), ("Tablet (768x1024)", "super_audit_tablet.png"), ("Mobile (390x844)", "super_audit_mobile.png")]:
+            shot = os.path.join(shot_dir, fn)
             if os.path.isfile(shot):
                 rep.add_evidence(shot, f"{lbl} — {url}")
     summary = rep.save_and_verify(dest)
@@ -1639,6 +1761,10 @@ def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500
     """Measure p50/p95/p99 HTTP latency and error rate against an endpoint."""
     import urllib.request
     import urllib.error
+
+    ok_url, url_msg = security_guard.validate_url(url)
+    if not ok_url:
+        return url_msg
 
     n = max(1, min(int(requests_count), 100))
     latencies: List[int] = []

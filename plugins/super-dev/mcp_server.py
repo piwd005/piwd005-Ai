@@ -36,6 +36,8 @@ def super_context(path: str = ".") -> str:
 @server.tool()
 def super_verify(path: str = ".", run_tests: bool = False) -> str:
     """Run deterministic SAST + PHP/Python syntax + native linters + optional test suite execution."""
+    if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
+        return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1 (or run super-dev verify --test directly in CLI)."
     return super_engine.super_verify(path, run_tests=run_tests)
 
 
@@ -102,6 +104,8 @@ def super_db_check(target: str) -> str:
 @server.tool()
 def super_audit_report(path: str = ".", out_docx: Optional[str] = None, url: Optional[str] = None, run_tests: bool = False) -> str:
     """Run unified Context + Verify + Ops + Git (+ optional Web QA) and build executive .docx report."""
+    if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
+        return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1."
     return super_engine.super_audit_report(path, out_docx=out_docx, url=url, run_tests=run_tests)
 
 

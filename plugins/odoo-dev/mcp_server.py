@@ -15,6 +15,15 @@ from typing import Any, Dict, List, Optional
 from lxml import etree
 from mcp.server.mcpserver import MCPServer
 
+_CUR_DIR = os.path.dirname(os.path.abspath(__file__))
+for _sg_dir in (
+    os.path.join(os.path.dirname(_CUR_DIR), "super-dev"),
+    os.path.expanduser("~/.gemini/config/plugins/super-dev"),
+):
+    if os.path.isdir(_sg_dir) and _sg_dir not in sys.path:
+        sys.path.insert(0, _sg_dir)
+import security_guard
+
 server = MCPServer("odoo-dev")
 
 
@@ -283,16 +292,14 @@ def odoo_version_compat_check(path: str, target_version: str = "18.0") -> str:
 
 @server.tool()
 def odoo_rpc_ping(host: str = "localhost", port: int = 8069, protocol: str = "jsonrpc") -> str:
-    """Connect to a running Odoo instance via OdooRPC to verify connectivity, server version, and databases.
-
-    Args:
-        host: Hostname or IP address (default: 'localhost').
-        port: Port number (default: 8069).
-        protocol: Protocol ('jsonrpc' or 'jsonrpc+ssl').
-
-    Returns:
-        JSON string containing server version, series, and available databases.
-    """
+    """Connect to an approved Odoo instance via OdooRPC to verify connectivity, server version, and databases."""
+    ok, msg = security_guard.validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS")
+    if not ok:
+        return msg
+    if protocol not in ("jsonrpc", "jsonrpc+ssl"):
+        return "Security Block: Unsupported protocol (allowed: jsonrpc, jsonrpc+ssl)."
+    if not security_guard._is_local_host(host) and protocol != "jsonrpc+ssl":
+        return "Security Block: Remote Odoo RPC requires TLS ('jsonrpc+ssl')."
     try:
         import odoorpc
         odoo = odoorpc.ODOO(host, port=port, protocol=protocol, timeout=5)
@@ -308,7 +315,7 @@ def odoo_rpc_ping(host: str = "localhost", port: int = 8069, protocol: str = "js
             "databases": dbs,
         }, indent=2)
     except Exception as exc:
-        return f"Connection Failed to {host}:{port} ({protocol}): {str(exc)}"
+        return f"Connection Failed to {host}:{port} ({protocol}): {security_guard.redact_secrets(str(exc))}"
 
 
 @server.tool()
@@ -317,26 +324,22 @@ def odoo_model_inspect(
     db: str,
     host: str = "localhost",
     port: int = 8069,
-    user: str = "admin",
-    password: str = "admin",
+    user: Optional[str] = None,
+    password: Optional[str] = None,
 ) -> str:
-    """Query live field definitions and metadata for an Odoo model on a running instance.
-
-    Args:
-        model_name: Technical name of the model (e.g. 'res.partner', 'sale.order').
-        db: Target database name.
-        host: Hostname (default: 'localhost').
-        port: Port (default: 8069).
-        user: Login username (default: 'admin').
-        password: Login password (default: 'admin').
-
-    Returns:
-        Summary of model fields, types, and relations.
-    """
+    """Query live field definitions and metadata for an Odoo model on an approved instance."""
+    ok, msg = security_guard.validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS")
+    if not ok:
+        return msg
+    resolved_user = user or os.environ.get("ODOO_UAT_USER")
+    resolved_pass = password or os.environ.get("ODOO_UAT_PASSWORD")
+    if not resolved_user or not resolved_pass:
+        return "Auth Required: Provide explicit 'user'/'password' or set ODOO_UAT_USER and ODOO_UAT_PASSWORD."
     try:
         import odoorpc
-        odoo = odoorpc.ODOO(host, port=port, timeout=10)
-        odoo.login(db, user, password)
+        protocol = "jsonrpc" if security_guard._is_local_host(host) else "jsonrpc+ssl"
+        odoo = odoorpc.ODOO(host, port=port, protocol=protocol, timeout=10)
+        odoo.login(db, resolved_user, resolved_pass)
         model = odoo.env[model_name]
         fields_info = model.fields_get()
 
@@ -355,23 +358,16 @@ def odoo_model_inspect(
             }
         return json.dumps(summary, indent=2)
     except Exception as exc:
-        return f"Error inspecting model '{model_name}': {str(exc)}"
+        return f"Error inspecting model '{model_name}': {security_guard.redact_secrets(str(exc))}"
 
 
 @server.tool()
 def odoo_read_file(file_path: str, max_rows: int = 20, max_pages: int = 15) -> str:
-    """Read, parse, and summarize business files: PDF specs, Excel sheets, Word docs, CSVs, images, and mockups.
-
-    Args:
-        file_path: Absolute path to the file.
-        max_rows: Maximum rows to preview for tabular data (Excel/CSV).
-        max_pages: Maximum pages to extract for PDF documents.
-
-    Returns:
-        Structured text representation of the document contents, tables, and metadata.
-    """
-    if not os.path.exists(file_path):
-        return f"Error: File '{file_path}' does not exist."
+    """Read, parse, and summarize approved workspace business files (PDF, Excel, Word, CSV, images, text)."""
+    ok, resolved_or_err = security_guard.validate_read_path(file_path)
+    if not ok:
+        return resolved_or_err
+    file_path = resolved_or_err
 
     ext = os.path.splitext(file_path)[1].lower()
     fname = os.path.basename(file_path)
@@ -500,15 +496,24 @@ def odoo_scaffold_module(
         Status message with list of generated files and next steps.
     """
     clean_addon = re.sub(r"[^a-zA-Z0-9_]", "_", addon_name).lower()
+    if not clean_addon or not clean_addon.isidentifier():
+        return f"Security Block: Invalid addon_name '{addon_name}'."
     addon_path = os.path.join(os.path.abspath(target_dir), clean_addon)
-
-    if os.path.exists(addon_path):
-        return f"Error: Addon directory '{addon_path}' already exists."
+    ok_w, msg_w = security_guard.validate_write_path(addon_path, must_not_exist=True)
+    if not ok_w:
+        return msg_w
+    addon_path = msg_w
 
     if not model_name:
         model_name = clean_addon.replace("_", ".")
+    if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)*", model_name):
+        return f"Security Block: Invalid Odoo technical model_name '{model_name}' (allowed: lowercase dot-separated identifiers)."
+    if odoo_version not in ("16.0", "17.0", "18.0", "19.0", "20.0"):
+        return f"Security Block: Invalid odoo_version '{odoo_version}'."
     clean_model_file = model_name.replace(".", "_")
     model_class_name = "".join(part.capitalize() for part in model_name.split("."))
+    if not model_class_name.isidentifier():
+        return f"Security Block: Derived class name '{model_class_name}' is not a valid Python identifier."
 
     # Create directory structure
     subdirs = ["models", "views", "security", "data", "tests"]
@@ -862,8 +867,8 @@ Next steps:
 @server.tool()
 def odoo_capture_page(
     url: str = "http://localhost:8069",
-    login: str = "admin",
-    password: str = "admin",
+    login: Optional[str] = None,
+    password: Optional[str] = None,
     database: Optional[str] = None,
     action_url: Optional[str] = None,
     output_path: Optional[str] = None,
@@ -879,11 +884,11 @@ def odoo_capture_page(
 
     Args:
         url: Base Odoo server URL (e.g. http://localhost:8069).
-        login: User login (default: admin).
-        password: User password (default: admin).
+        login: User login (or set ODOO_UAT_USER env var).
+        password: User password (or set ODOO_UAT_PASSWORD env var).
         database: Optional Odoo database name (if multiple DBs exist).
         action_url: Target URL path or action hash (e.g. '/web#action=crm.crm_lead_all_leads' or '/odoo/action-123').
-        output_path: Destination path for the screenshot .png. Defaults to ~/.gemini/antigravity/screenshots/odoo_<timestamp>.png.
+        output_path: Destination path for the screenshot .png inside ~/.gemini/antigravity/screenshots or /tmp.
         wait_time_ms: Milliseconds to wait after page load for OWL rendering and animations (default: 3000).
         full_page: Whether to take a full page screenshot (default: True).
         viewport_width: Browser viewport width (default: 1440).
@@ -898,7 +903,11 @@ def odoo_capture_page(
         return "Error: Playwright is not installed. Install with: pip install playwright && playwright install chromium"
 
     import time
-    from urllib.parse import urljoin
+    from urllib.parse import urljoin, urlparse
+
+    ok_url, url_msg = security_guard.validate_url(url, for_credentials=True)
+    if not ok_url:
+        return url_msg
 
     if not output_path:
         screenshot_dir = os.path.expanduser("~/.gemini/antigravity/screenshots")
@@ -906,9 +915,24 @@ def odoo_capture_page(
         timestamp = time.strftime("%Y%m%d_%H%M%S")
         output_path = os.path.join(screenshot_dir, f"odoo_page_{timestamp}.png")
     else:
-        output_path = os.path.expanduser(output_path)
+        ok_out, out_msg = security_guard.validate_write_path(output_path, screenshot_only=True)
+        if not ok_out:
+            return out_msg
+        output_path = out_msg
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
+    target_url = url
+    if database and "db=" not in target_url:
+        delim = "&" if "?" in target_url else "?"
+        target_url = f"{target_url}{delim}db={database}"
+
+    if action_url:
+        target_url = urljoin(target_url.rstrip("/") + "/", action_url.lstrip("/"))
+        ok_target, target_msg = security_guard.validate_url(target_url, for_credentials=True)
+        if not ok_target:
+            return target_msg
+
+    base_netloc = urlparse(url).netloc
     console_errors = []
     page_errors = []
 
@@ -918,23 +942,25 @@ def odoo_capture_page(
             context = browser.new_context(viewport={"width": viewport_width, "height": viewport_height})
             page = context.new_page()
 
-            page.on("console", lambda msg: console_errors.append(f"[{msg.type.upper()}] {msg.text}") if msg.type in ("error", "warning") else None)
-            page.on("pageerror", lambda err: page_errors.append(str(err)))
+            page.on("console", lambda msg: console_errors.append(f"[{msg.type.upper()}] {security_guard.redact_secrets(msg.text)}") if msg.type in ("error", "warning") else None)
+            page.on("pageerror", lambda err: page_errors.append(security_guard.redact_secrets(str(err))))
 
             # Step 1: Navigate to base URL or login
-            target_url = url
-            if database and "db=" not in target_url:
-                delim = "&" if "?" in target_url else "?"
-                target_url = f"{target_url}{delim}db={database}"
-
-            if action_url:
-                target_url = urljoin(target_url.rstrip("/") + "/", action_url.lstrip("/"))
-
             page.goto(f"{url}?db={database}" if database and "db=" not in url else url, wait_until="networkidle", timeout=30000)
 
             # Check if login is required
             login_input = page.locator("input[name='login'], input#login, input[name='field_login']")
             if login_input.count() > 0 and login_input.first.is_visible():
+                if urlparse(page.url).netloc != base_netloc:
+                    browser.close()
+                    return "Security Block: Login page redirected cross-origin; refusing to enter credentials."
+
+                eff_login = login or os.environ.get("ODOO_UAT_USER")
+                eff_password = password or os.environ.get("ODOO_UAT_PASSWORD")
+                if not eff_login or not eff_password:
+                    browser.close()
+                    return "Error: Login required, but no credentials provided via arguments or ODOO_UAT_USER / ODOO_UAT_PASSWORD."
+
                 if database:
                     db_input = page.locator("select[name='db'], input[name='db']")
                     if db_input.count() > 0 and db_input.first.is_visible():
@@ -943,10 +969,10 @@ def odoo_capture_page(
                         except Exception:
                             pass
 
-                login_input.first.fill(login)
+                login_input.first.fill(eff_login)
                 pwd_input = page.locator("input[name='password'], input#password")
                 if pwd_input.count() > 0:
-                    pwd_input.first.fill(password)
+                    pwd_input.first.fill(eff_password)
 
                 submit_btn = page.locator("button:has-text('Log in'), button:has-text('Sign in'), .oe_login_form button[type='submit']")
                 if submit_btn.count() > 0:
@@ -1302,6 +1328,10 @@ def odoo_audit_database(
     Returns:
         Structured database health report.
     """
+    ok_host, host_msg = security_guard.validate_host(host, allowlist_env="PIWD005_DB_HOSTS")
+    if not ok_host:
+        return host_msg
+
     report = [
         "==================================================",
         f"🗄 Odoo Database Health & Integrity Audit: {db}",
@@ -1310,7 +1340,14 @@ def odoo_audit_database(
 
     try:
         import psycopg2
-        conn_kwargs = {"dbname": db, "host": host, "port": port, "user": user}
+        conn_kwargs = {
+            "dbname": db,
+            "host": host,
+            "port": port,
+            "user": user,
+            "connect_timeout": 5,
+            "options": "-c default_transaction_read_only=on -c statement_timeout=10000",
+        }
         if password:
             conn_kwargs["password"] = password
 
@@ -1454,17 +1491,18 @@ def odoo_audit_database(
         conn.close()
 
     except Exception as exc:
-        report.append(f"\nℹ PostgreSQL direct catalog check unavailable: {str(exc)}")
+        report.append(f"\nℹ PostgreSQL direct catalog check unavailable: {security_guard.redact_secrets(str(exc))}")
         report.append("Attempting Odoo JSON-RPC connectivity check...")
         try:
             import odoorpc
-            odoo = odoorpc.ODOO(host, port=rpc_port)
+            proto = "jsonrpc" if security_guard._is_local_host(host) else "jsonrpc+ssl"
+            odoo = odoorpc.ODOO(host, protocol=proto, port=rpc_port, timeout=10)
             if db in odoo.db.list():
                 report.append(f"✓ Odoo RPC connected. Database '{db}' is active on port {rpc_port}.")
             else:
                 report.append(f"⚠ Database '{db}' not found in Odoo database list on port {rpc_port}.")
         except Exception as rpc_exc:
-            report.append(f"❌ Odoo RPC connection failed: {str(rpc_exc)}")
+            report.append(f"❌ Odoo RPC connection failed: {security_guard.redact_secrets(str(rpc_exc))}")
 
     return "\n".join(report)
 

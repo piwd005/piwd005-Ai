@@ -279,6 +279,79 @@ class TestOrder(models.Model):
         for expected in ("super_context", "super_verify", "super_web_audit", "super_audit_report", "super_diff_risk", "super_slo_probe"):
             self.assertIn(expected, names)
 
+    def test_security_guard_and_mcp_hardening(self):
+        """Regression tests for AppSec gateway: filesystem boundaries, SSRF, SAST, secret redaction, and MCP gating."""
+        import importlib.util
+        import security_guard
+
+        with tempfile.TemporaryDirectory() as td:
+            env_f = os.path.join(td, ".env")
+            with open(env_f, "w") as f:
+                f.write("DB_PASSWORD=supersecret\n")
+            ok_env, msg_env = security_guard.validate_read_path(env_f)
+            self.assertFalse(ok_env)
+            self.assertIn("Security Block", msg_env)
+
+            ok_etc, _ = security_guard.validate_read_path("/etc/passwd")
+            self.assertFalse(ok_etc)
+
+            ok_ssh, _ = security_guard.validate_read_path(os.path.expanduser("~/.ssh/id_rsa"))
+            self.assertFalse(ok_ssh)
+
+            existing_dst = os.path.join(td, "existing.py")
+            with open(existing_dst, "w") as f:
+                f.write("x = 1\n")
+            ok_wr, msg_wr = security_guard.validate_write_path(existing_dst, must_not_exist=True)
+            self.assertFalse(ok_wr)
+            self.assertIn("Safety Block", msg_wr)
+
+        # SSRF & credential submission protections
+        self.assertFalse(security_guard.validate_url("http://169.254.169.254/latest/meta-data/")[0])
+        self.assertFalse(security_guard.validate_url("file:///etc/passwd")[0])
+        self.assertFalse(security_guard.validate_url("http://10.0.0.5:8069")[0])
+        self.assertFalse(security_guard.validate_url("http://example.com", for_credentials=True)[0])
+        self.assertFalse(security_guard.validate_url("https://evil.example.com", for_credentials=True)[0])
+        self.assertTrue(security_guard.validate_url("http://localhost:8069", for_credentials=True)[0])
+
+        # Secret redaction
+        redacted = security_guard.redact_secrets("postgresql://odoo:TopSecret99@db.local:5432/prod token=sk-abc123456789012345")
+        self.assertNotIn("TopSecret99", redacted)
+        self.assertNotIn("sk-abc123456789012345", redacted)
+
+        # SAST detects subprocess(..., shell=True) and unsafe yaml.load()
+        with tempfile.TemporaryDirectory() as td:
+            bad_py = os.path.join(td, "unsafe.py")
+            with open(bad_py, "w") as f:
+                f.write("import subprocess, yaml\nsubprocess.run('ls', shell=True)\nyaml.load('a: 1')\n")
+            sast = super_engine.super_sec_audit(td)
+            self.assertIn("Command Injection", sast)
+            self.assertIn("yaml.load()", sast)
+
+        # Mutating HTTP blocked by default & SSRF blocked in API tools
+        self.assertIn("Safety Block", super_engine.super_api_test("http://localhost:8069", method="POST"))
+        self.assertIn("Security Block", super_engine.super_api_test("http://169.254.169.254/latest/"))
+        self.assertIn("Security Block", super_engine.super_slo_probe("http://169.254.169.254/latest/"))
+
+        # MCP server test execution gate & Odoo MCP server hardening
+        super_srv_spec = importlib.util.spec_from_file_location("super_mcp_guard", os.path.join(repo_root, "plugins", "super-dev", "mcp_server.py"))
+        super_srv_mod = importlib.util.module_from_spec(super_srv_spec)
+        super_srv_spec.loader.exec_module(super_srv_mod)
+        old_flag = os.environ.pop("PIWD005_ALLOW_MCP_TEST_EXEC", None)
+        try:
+            self.assertIn("Safety Block", super_srv_mod.super_verify(".", run_tests=True))
+            self.assertIn("Safety Block", super_srv_mod.super_audit_report(".", run_tests=True))
+        finally:
+            if old_flag is not None:
+                os.environ["PIWD005_ALLOW_MCP_TEST_EXEC"] = old_flag
+
+        odoo_srv_spec = importlib.util.spec_from_file_location("odoo_mcp_guard", os.path.join(repo_root, "plugins", "odoo-dev", "mcp_server.py"))
+        odoo_srv_mod = importlib.util.module_from_spec(odoo_srv_spec)
+        odoo_srv_spec.loader.exec_module(odoo_srv_mod)
+        self.assertIn("Security Block", odoo_srv_mod.odoo_read_file("/etc/passwd"))
+        self.assertIn("Security Block", odoo_srv_mod.odoo_scaffold_module("bad_mod", "/tmp/bad_mod_dir", model_name="foo; import os"))
+        self.assertIn("Security Block", odoo_srv_mod.odoo_capture_page("https://evil.example.com"))
+        self.assertIn("Security Block", odoo_srv_mod.odoo_audit_database("prod", host="169.254.169.254"))
+
 
 if __name__ == "__main__":
     unittest.main()

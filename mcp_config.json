@@ -1,9 +1,15 @@
 {
   "mcpServers": {
     "odoo-dev": {
-      "command": "/usr/bin/python3",
+      "command": "python3",
       "args": [
-        "/home/suman/.gemini/config/plugins/odoo-dev/mcp_server.py"
+        "${HOME}/.gemini/config/plugins/odoo-dev/mcp_server.py"
+      ]
+    },
+    "super-dev": {
+      "command": "python3",
+      "args": [
+        "${HOME}/.gemini/config/plugins/super-dev/mcp_server.py"
       ]
     }
   }
