@@ -150,6 +150,34 @@ class TestOrder(models.Model):
             if os.path.exists(out_test):
                 os.remove(out_test)
 
+    def test_super_discover_and_verify_on_repo(self):
+        """Test that super_discover detects Python stack and super_verify runs cleanly."""
+        import json
+        disc = json.loads(super_engine.super_discover(repo_root))
+        self.assertIn("Python", disc["stacks"])
+        self.assertIn("pytest -q", disc["recommended_commands"])
+
+        with tempfile.TemporaryDirectory() as td:
+            clean_py = os.path.join(td, "hello.py")
+            with open(clean_py, "w") as f:
+                f.write("def greet(name: str) -> str:\n    return f'Hello {name}'\n")
+            res = super_engine.super_verify(td)
+            self.assertIn("OVERALL VERIFY VERDICT: PASS", res)
+
+    def test_uat_verify_rejects_empty_results(self):
+        """Test that verify_uat_output fails on 0-step UAT results and missing docx."""
+        uat_scripts = os.path.join(repo_root, "skills", "odoo-uat-reporter", "scripts")
+        if uat_scripts not in sys.path:
+            sys.path.insert(0, uat_scripts)
+        from verify_uat_output import verify_uat_output
+        with tempfile.TemporaryDirectory() as td:
+            rj = os.path.join(td, "uat_results.json")
+            with open(rj, "w") as f:
+                f.write('{"menus": [], "workflows": [], "mobile": [], "dialogs": [], "toasts": []}')
+            ok, errs = verify_uat_output(rj, os.path.join(td, "missing.docx"))
+            self.assertFalse(ok)
+            self.assertTrue(any("0 menu checks" in e for e in errs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -937,3 +937,219 @@ class {clean_name} extends BaseController
 
     return f"// Scaffolding: {framework.upper()} {component_type.upper()} ({filename})\n\n{content}"
 
+
+# ==============================================================================
+# 7. Universal Polyglot Project Discovery, Verification & Multi-Viewport QA
+# ==============================================================================
+
+def super_discover(target_path: str = ".") -> str:
+    """Auto-detect project stacks, test runners, env configs, and entry points."""
+    root = os.path.abspath(target_path)
+    stacks: List[str] = []
+    configs: List[str] = []
+    test_cmds: List[str] = []
+
+    if os.path.isfile(os.path.join(root, "__manifest__.py")):
+        stacks.append("Odoo Addon")
+        test_cmds.append(f"odoo-dev full-audit {root}")
+    if os.path.isfile(os.path.join(root, "artisan")):
+        stacks.append("Laravel PHP")
+        test_cmds.append("php artisan test")
+    elif os.path.isfile(os.path.join(root, "spark")):
+        stacks.append("CodeIgniter 4")
+        test_cmds.append("vendor/bin/phpunit")
+    elif os.path.isfile(os.path.join(root, "composer.json")):
+        stacks.append("PHP")
+    if os.path.isfile(os.path.join(root, "package.json")):
+        try:
+            with open(os.path.join(root, "package.json"), "r", encoding="utf-8") as f:
+                pkg = json.load(f)
+            deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+            if "next" in deps:
+                stacks.append("Next.js")
+            elif "react" in deps:
+                stacks.append("React")
+            else:
+                stacks.append("Node.js")
+            if pkg.get("scripts", {}).get("test"):
+                test_cmds.append("npm test")
+        except Exception:
+            stacks.append("Node.js")
+    if os.path.isfile(os.path.join(root, "pyproject.toml")) or os.path.isfile(os.path.join(root, "requirements.txt")):
+        stacks.append("Python")
+        if os.path.isdir(os.path.join(root, "tests")):
+            test_cmds.append("pytest -q")
+    if os.path.isfile(os.path.join(root, "build.gradle.kts")) or os.path.isfile(os.path.join(root, "build.gradle")):
+        stacks.append("Android / Gradle")
+        if os.path.isfile(os.path.join(root, "gradlew")):
+            test_cmds.append("./gradlew test")
+
+    for cfg in (".env", "odoo.conf", "docker-compose.yml", "docker-compose.yaml", "tsconfig.json"):
+        if os.path.isfile(os.path.join(root, cfg)):
+            configs.append(cfg)
+
+    return json.dumps(
+        {
+            "path": root,
+            "stacks": stacks or ["Generic"],
+            "configs": configs,
+            "recommended_commands": test_cmds,
+        },
+        indent=2,
+    )
+
+
+def super_verify(target_path: str = ".") -> str:
+    """Run deterministic SAST + stack-native syntax/test verification in one command."""
+    root = os.path.abspath(target_path)
+    info = json.loads(super_discover(root))
+    lines = [
+        "==================================================",
+        f"🛡 UNIVERSAL POLYGLOT VERIFICATION: {os.path.basename(root)}",
+        "==================================================",
+        f"Detected Stacks: {', '.join(info['stacks'])}",
+    ]
+    failed = False
+
+    # 1. Universal SAST
+    sec_out = super_sec_audit(root)
+    lines.append("\n[1] SAST Security Audit:")
+    lines.append(sec_out)
+    if "⛔" in sec_out or "CRITICAL" in sec_out or "HIGH" in sec_out:
+        failed = True
+
+    # 2. PHP syntax check if PHP files exist
+    php_files = []
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ("vendor", "node_modules", ".git")]
+        for fn in files:
+            if fn.endswith(".php"):
+                php_files.append(os.path.join(cur, fn))
+        if len(php_files) >= 50:
+            break
+    if php_files and shutil.which("php"):
+        php_errs = []
+        for pf in php_files[:50]:
+            r = subprocess.run(["php", "-l", pf], capture_output=True, text=True, timeout=10)
+            if r.returncode != 0:
+                php_errs.append(r.stderr.strip() or r.stdout.strip())
+        if php_errs:
+            failed = True
+            lines.append(f"\n[2] PHP Syntax Check: FAIL ({len(php_errs)} errors)\n - " + "\n - ".join(php_errs[:5]))
+        else:
+            lines.append(f"\n[2] PHP Syntax Check: PASS ({len(php_files[:50])} files)")
+
+    # 3. Python compile check if Python files exist
+    py_files = []
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ("venv", ".venv", "node_modules", ".git", "__pycache__")]
+        for fn in files:
+            if fn.endswith(".py"):
+                py_files.append(os.path.join(cur, fn))
+        if len(py_files) >= 50:
+            break
+    if py_files:
+        import py_compile
+        py_errs = []
+        for pyf in py_files[:50]:
+            try:
+                py_compile.compile(pyf, doraise=True)
+            except py_compile.PyCompileError as e:
+                py_errs.append(str(e))
+        if py_errs:
+            failed = True
+            lines.append(f"\n[3] Python Compile Check: FAIL ({len(py_errs)} errors)\n - " + "\n - ".join(py_errs[:5]))
+        else:
+            lines.append(f"\n[3] Python Compile Check: PASS ({len(py_files[:50])} files)")
+
+    lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
+    lines.append("==================================================")
+    return "\n".join(lines)
+
+
+def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 2000) -> str:
+    """Multi-viewport Playwright QA audit (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) with optional .docx report."""
+    if not PLAYWRIGHT_AVAILABLE:
+        return "Error: Playwright is not installed. Run 'pip install playwright && playwright install chromium'."
+
+    viewports = [
+        ("Desktop", 1440, 900, "/tmp/super_audit_desktop.png"),
+        ("Tablet", 768, 1024, "/tmp/super_audit_tablet.png"),
+        ("Mobile", 390, 844, "/tmp/super_audit_mobile.png"),
+    ]
+    rows = []
+    page_errors: List[str] = []
+    console_errors: List[str] = []
+    http_5xx: List[str] = []
+    any_fail = False
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            for label, w, h, shot_path in viewports:
+                context = browser.new_context(viewport={"width": w, "height": h})
+                page = context.new_page()
+                page.on("pageerror", lambda err: page_errors.append(f"[{label}] {err}"))
+                page.on("console", lambda msg: console_errors.append(f"[{label}] {msg.text}") if msg.type == "error" else None)
+                page.on("response", lambda r: http_5xx.append(f"[{label}] {r.status} {r.url}") if r.status >= 500 else None)
+
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(wait_ms)
+                overflow = bool(page.evaluate("document.documentElement.scrollWidth > window.innerWidth"))
+                body_h = page.evaluate("document.body ? document.body.scrollHeight : 0")
+                wsod = body_h <= 10
+                page.screenshot(path=shot_path, full_page=False)
+                status = "FAIL" if (wsod or overflow or (resp and resp.status >= 500)) else "PASS"
+                if status == "FAIL":
+                    any_fail = True
+                rows.append([f"{label} ({w}x{h})", status, f"HTTP={resp.status if resp else '?'} | overflow={overflow} | wsod={wsod}", shot_path])
+                context.close()
+            browser.close()
+    except Exception as exc:
+        return f"Error during multi-viewport web audit of '{url}': {exc}"
+
+    if page_errors or http_5xx:
+        any_fail = True
+
+    if out_docx:
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for sp in (
+            os.path.join(repo_root, "skills", "odoo-uat-reporter", "scripts"),
+            os.path.expanduser("~/.gemini/config/skills/odoo-uat-reporter/scripts"),
+        ):
+            if os.path.isdir(sp) and sp not in sys.path:
+                sys.path.insert(0, sp)
+        from odoo_docx_builder import UATDocxReport
+
+        verdict = "FAIL" if any_fail else "PASS"
+        rep = UATDocxReport("Universal Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
+        rep.add_heading("1. Viewport & Runtime Checks")
+        rep.add_table(
+            ["Viewport", "Status", "Metrics"],
+            [[r[0], r[1], r[2]] for r in rows],
+            [2.0, 1.0, 4.2],
+            status_col=1,
+        )
+        rep.add_heading("2. Runtime Errors")
+        rep.add_table(
+            ["Category", "Count", "Sample"],
+            [
+                ["Uncaught Page Errors", str(len(page_errors)), "; ".join(page_errors[:3]) or "None"],
+                ["Console Errors", str(len(console_errors)), "; ".join(console_errors[:3]) or "None"],
+                ["HTTP 5xx Responses", str(len(http_5xx)), "; ".join(http_5xx[:3]) or "None"],
+            ],
+            [2.0, 0.9, 4.3],
+        )
+        rep.add_heading("3. Visual Evidence")
+        for r in rows:
+            rep.add_evidence(r[3], f"[{r[1]}] {r[0]} — {r[2]}")
+        rep.save_and_verify(out_docx)
+
+    summary = [f"{r[0]}: {r[1]} ({r[2]})" for r in rows]
+    summary.append(f"page_errors={len(page_errors)} console_errors={len(console_errors)} http_5xx={len(http_5xx)}")
+    summary.append(f"VERDICT: {'FAIL' if any_fail else 'PASS'}")
+    if out_docx:
+        summary.append(f"DOCX: {out_docx}")
+    return "\n".join(summary)
+
+

@@ -25,7 +25,7 @@ Even under tight context budgets, **NEVER skip these 6 mandatory gates**:
 3. **Visual Screenshot & 360° Interactive Gate**: Capture and inspect modified views across desktop + mobile (`390x844`) with zero `.o_error_dialog`, zero horizontal overflow, sticky sub-table action rows, and working buttons/modals.
 4. **Git Safety Boundary (Law 20)**: NEVER run `git commit`, `git push`, `git merge`, or `git rebase` on protected project/client repos without explicit user approval. Auto-sync applies **exclusively** to `piwd005-Ai`.
 5. **Generalization Law (Law 21)**: Never hardcode module-specific or folder-specific notes into skills, rules, or `piwd005-Ai`; always abstract into reusable patterns.
-6. **Staff Polyglot Reliability (Law 27)**: Enforce idempotency keys on mutating APIs, bounded timeouts (`<= 5s-15s`), structured logs without secrets, cursor pagination, and zero-sleep Playwright web-first assertions (`playwright-universal-e2e`).
+6. **Staff Polyglot Reliability (Law 27)**: On non-Odoo/fullstack projects, run `super-dev discover` + `super-dev verify` + `super-dev web-audit <url>` first; enforce idempotency keys on mutating APIs, bounded timeouts (`<= 5s-15s`), structured logs without secrets, cursor pagination, and zero-sleep Playwright assertions (`playwright-universal-e2e`).
 
 ---
 

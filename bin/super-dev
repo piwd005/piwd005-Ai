@@ -74,8 +74,22 @@ def main():
     p_php_scaf.add_argument("name", help="Name of the component (e.g. CreateOrder, StoreUser)")
     p_php_scaf.add_argument("--output", default=None, help="Destination directory to save file")
 
-    # 7. odoo (Delegates to bin/odoo-dev)
-    p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all 16 subcommands)")
+    # 7. discover
+    p_disc = subparsers.add_parser("discover", help="Auto-detect project stacks (Odoo, Laravel, Next/React, Python, Android), configs, and test commands")
+    p_disc.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+
+    # 8. verify
+    p_ver = subparsers.add_parser("verify", help="Run deterministic SAST + PHP/Python syntax & stack verification in one command")
+    p_ver.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+
+    # 9. web-audit
+    p_wa = subparsers.add_parser("web-audit", help="Multi-viewport Playwright QA (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) + optional .docx report")
+    p_wa.add_argument("url", help="Target URL to audit")
+    p_wa.add_argument("--out", default=None, help="Optional .docx report output path")
+    p_wa.add_argument("--wait", type=int, default=2000, help="Wait time in ms per viewport (default: 2000)")
+
+    # 10. odoo (Delegates to bin/odoo-dev)
+    p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
     args = parser.parse_args()
@@ -95,6 +109,18 @@ def main():
             print(super_engine.super_sec_audit(os.path.abspath(args.path)))
         elif args.php_action == "scaffold":
             print(super_engine.super_php_scaffold(args.framework, args.type, args.name, args.output))
+    elif args.command == "discover":
+        print(super_engine.super_discover(os.path.abspath(args.path)))
+    elif args.command == "verify":
+        out = super_engine.super_verify(os.path.abspath(args.path))
+        print(out)
+        if "OVERALL VERIFY VERDICT: FAIL" in out:
+            sys.exit(1)
+    elif args.command == "web-audit":
+        out = super_engine.super_web_audit(args.url, args.out, args.wait)
+        print(out)
+        if "VERDICT: FAIL" in out:
+            sys.exit(1)
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):
