@@ -1,11 +1,11 @@
-# piwd005-Ai: Polyglot AI Coding Rules, Skills & QA Tooling
+# Piwd005-Ai — Universal Personal Engineering Intelligence
 
 [![CI](https://github.com/piwd005/piwd005-Ai/actions/workflows/ci.yml/badge.svg)](https://github.com/piwd005/piwd005-Ai/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A portable engineering rules, skills, and QA verification toolkit for AI coding assistants (**Antigravity, OpenAI Codex, Claude Code, Cursor, ChatGPT**).
+A modular, model-independent engineering intelligence platform, rules system, and verification suite for AI coding assistants (**Claude Code, OpenAI Codex, Antigravity, Cursor, ChatGPT, and local Ollama workflows**).
 
-Built for **polyglot fullstack development**—Python/FastAPI, TypeScript/React 19/Next.js, PHP (Laravel & CodeIgniter), Android (Kotlin/Compose), PostgreSQL/SQLite, Docker/CI, and AppSec—plus optional scoped tooling and skills for **Odoo (18, 19, 20)** when working in Odoo repositories.
+Built around a lightweight core package ([`src/piwd005_core/`](src/piwd005_core/)) covering **Python (FastAPI/Django/AI-ML), TypeScript/React/Next.js/Vue/Angular, PHP (Laravel/CodeIgniter/Symfony), Android (Kotlin/Compose), Flutter/Dart, Go, Rust, Java/Spring Boot, C/C++, C#/.NET, Ruby/Rails, PostgreSQL/MySQL/SQLite/Redis/MongoDB, Docker/Kubernetes/Terraform**, and optional scoped **Odoo (18/19/20)** tooling when working inside Odoo repositories.
 
 ---
 
@@ -20,9 +20,12 @@ cd ~/piwd005-Ai
 ./install.sh --dry-run
 
 # 3. Install full pack, or lightweight non-Odoo packs:
-./install.sh --pack core   # Minimal core: MCP runtime, polyglot SAST, router, SQLite memory
+./install.sh --pack core   # Minimal core: piwd005_core, SAST, project intelligence, router, memory
 ./install.sh --pack web    # Core + Playwright Visual QA & docx/PDF inspection
-./install.sh               # Full pack (default): Core + Web + Odoo ERP suite
+./install.sh               # Full pack (default): Core + Web + Odoo ERP domain pack
+
+# Or install the core Python package directly with pip / pipx:
+pip install -e ".[web,db]"
 
 # Optional: merge managed rule blocks (--with-rules) & register Codex/Claude MCP (--with-mcp-clients)
 ./install.sh --with-rules --with-mcp-clients
@@ -31,25 +34,34 @@ cd ~/piwd005-Ai
 ./install.sh --uninstall
 ```
 
-**Python Compatibility**: Verified in CI on **Python 3.12 and 3.13** (`pyproject.toml` extras + `requirements-core.txt` / `requirements.txt` / `requirements-dev.txt`).
+**Python Compatibility**: Verified in CI on **Python 3.12 and 3.13** (`pyproject.toml` extras + `requirements-core.txt` / `requirements.txt` / `requirements-dev.txt` + `requirements.lock`).
 
 ---
 
-## 🏗 Components
+## 🏗 Modular Architecture
 
-### 1. Two-Tier Zero-Truncation Directives (`AGENTS.md`, `GEMINI.md` & `docs/PRINCIPAL_ENGINEERING_LAWS.md`)
-- **`AGENTS.md` (~8 KB) & `GEMINI.md` (~5 KB)**: Compact, polyglot-first core rules (`<= 22 KB` enforced by CI) that fit untruncated in OpenAI Codex, Antigravity, and Claude Code. Odoo-specific rules are scoped to trigger only in Odoo repos (`__manifest__.py` / `odoo-bin`).
-- **`docs/PRINCIPAL_ENGINEERING_LAWS.md`**: On-demand deep reference for detailed CSS/TypeScript/SQL patterns and 4-stage Odoo pre-upgrade checklists.
+### 1. Core Engine (`src/piwd005_core/`)
+- **`security.py` & `audit_log.py`**: Canonical workspace & MCP root containment, libpq `parse_dsn` validation, thread-safe `ContextVar` DNS pinning, SSRF/redirect guards, 15+ token redaction patterns, approval gates, and redacted `~/.local/share/piwd005-ai/audit.jsonl` execution logging.
+- **`providers.py`**: Provider-independent model orchestrator (`anthropic`, `openai`, `gemini`, `ollama`, `openrouter`), capability/cost/context/privacy routing (`local_only` mode), retry/backoff policies, and latency/cost telemetry.
+- **`intelligence.py`**: Incremental project indexer discovering languages/frameworks, API endpoints, DB models, import dependency graphs, infra configs, and security boundaries.
+- **`memory.py`**: Structured SQLite (`FTS5` + `LIKE` fallback) knowledge store tracking `provenance`, `confidence`, `lifecycle`, and strict `verification_status` gates (`memory_promote_verified` blocks promoting unverified guesses without test evidence).
+- **`sast.py` & `router.py`**: Polyglot AST/pattern SAST scanner + domain-pack task/skill/model router.
 
-### 2. Universal Polyglot CLI & MCP Server (`bin/super-dev` & `plugins/super-dev/`)
-18 MCP tools and CLI subcommands for any codebase (Python, Node/React/Next.js, PHP/Laravel/CI, Android Kotlin/Java, Go, Rust, Ruby, .NET, Flutter, Terraform, Docker, PostgreSQL/SQLite):
+### 2. Zero-Truncation Directives (`AGENTS.md`, `GEMINI.md` & `docs/PRINCIPAL_ENGINEERING_LAWS.md`)
+- **`AGENTS.md` (~8 KB) & `GEMINI.md` (~5 KB)**: Compact core directives (`<= 22 KB` enforced by tests) with Odoo rules scoped strictly to Odoo repos (`__manifest__.py` / `odoo-bin`).
+- **`docs/PRINCIPAL_ENGINEERING_LAWS.md`**: Deep reference loaded on demand.
+
+### 3. Universal Engineering CLI & MCP Server (`bin/super-dev` & `plugins/super-dev/`)
+20 MCP tools and CLI subcommands for any codebase:
 ```bash
 super-dev doctor                                  # Host runtime & tool readiness check
-super-dev route "add FastAPI JWT auth" /path/repo # Recommend top 5 skills & tools for task
-super-dev context /path/to/project                # Stack, entrypoints & config discovery
-super-dev discover /path/to/project               # Language/framework detection
-super-dev verify /path/to/project --run-tests     # SAST + syntax + ruff/gitleaks/semgrep + tests
-super-dev sec /path/to/project                    # AST + pattern SAST scan (Python/JS/PHP/Kotlin/Java/Terraform)
+super-dev intelligence /path/to/project           # Incremental endpoints, DB models, dep graph, boundaries
+super-dev route "add FastAPI JWT auth" /path/repo # Recommend top skills, tools, and model tier
+super-dev model-route --complexity reasoning --privacy standard
+super-dev context /path/to/project                # Git state, stacks, entrypoints, env keys
+super-dev discover /path/to/project               # Language, DB, and infra detection
+super-dev verify /path/to/project --run-tests     # SAST + syntax + ruff/gitleaks/semgrep + optional bwrap tests
+super-dev sec /path/to/project                    # Polyglot AST + pattern SAST scan
 super-dev web-audit http://localhost:3000 --out Web_QA.docx
 super-dev git-audit /path/to/repo                 # Pre-review diff & secret scan
 super-dev diff-risk /path/to/repo                 # Blast-radius risk scoring
@@ -62,33 +74,20 @@ super-dev test-gen /path/to/service.py            # Python / PHP / TS starter te
 super-dev blueprint OrderService --type fullstack --stack "FastAPI + React + PostgreSQL"
 ```
 
-### 3. Personal Local Memory MCP Server (`plugins/memory-dev/`)
-5 zero-dependency SQLite FTS5 tools (`memory_save`, `memory_search`, `memory_list`, `memory_delete`, `memory_project_brief`) for persistent personal preferences, architecture decisions, and verified bug fixes, with automatic secret redaction before storage.
+### 4. Personal Engineering Memory MCP Server (`plugins/memory-dev/`)
+6 SQLite FTS5 tools (`memory_save`, `memory_promote_verified`, `memory_search`, `memory_list`, `memory_delete`, `memory_project_brief`) with secret redaction, source provenance, and verification gates.
 
-### 4. Scoped Odoo CLI & MCP Server (`bin/odoo-dev` & `plugins/odoo-dev/`)
-16 MCP tools (using env-var-only credentials `ODOO_UAT_USER`, `ODOO_UAT_PASSWORD`, `ODOO_DB_USER`, `ODOO_DB_PASSWORD`—never plaintext password tool args) and CLI utilities for Odoo 18/19/20:
-```bash
-odoo-dev doctor
-odoo-dev pre-upgrade /path/to/addon
-odoo-dev full-audit /path/to/addon --target-version 20.0
-odoo-dev uat-discover /path/to/addon
-odoo-dev uat-run /path/to/addon --test-save --out UAT_Report.docx
-odoo-dev uat-verify uat_results.json UAT_Report.docx
-odoo-dev db-audit <dbname> --host localhost
-odoo-dev blueprint custom.maintenance
-odoo-dev scaffold custom_module --version 19.0 --model custom.module
-```
+### 5. Scoped Odoo Domain Pack (`bin/odoo-dev` & `plugins/odoo-dev/`)
+16 MCP tools (env-var-only auth: `ODOO_UAT_USER`, `ODOO_UAT_PASSWORD`, `ODOO_DB_USER`, `ODOO_DB_PASSWORD`) and CLI utilities for Odoo 18/19/20.
 
-### 5. Skills Library (`skills/` — 58 Specialized Skills)
-58 modular skills covering Polyglot Architecture, FastAPI, React 19/Next.js, Laravel/CodeIgniter, Android Kotlin/Compose, PostgreSQL DBA, OWASP AppSec, DevOps/Docker, Playwright E2E, UI/UX & Responsive Design, Ponytail Anti-Bloat, and Odoo development workflows.
-
-### 6. Security, Schemas, Golden Evals & Automated Verification
-- **Security Architecture**: Read [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md) for workspace containment, thread-safe DNS-rebinding IP pinning, libpq DSN host/hostaddr validation, SSRF/redirect guards, env-var-only MCP credentials, and secret redaction.
-- **39 Live-Verified MCP Schemas (`mcp-schemas/`)**: Enforced across Python 3.12 and 3.13 via `python3 scripts/build_mcp_schemas.py --check`.
-- **Golden Eval Suite & Unit/Integration Tests (`evals/` & `tests/`)**:
+### 6. Security, Schemas, Evals & Verification
+- **Security Boundaries**: Read [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md).
+- **42 Live-Verified MCP Schemas (`mcp-schemas/`)**: Enforced on Python 3.12 and 3.13 via `python3 scripts/build_mcp_schemas.py --check`.
+- **Tests, Golden Evals & Security Mutation Probe**:
   ```bash
   python3 -m unittest discover -s tests -v
   python3 scripts/run_evals.py --strict
+  python3 scripts/mutation_check.py
   python3 scripts/build_mcp_schemas.py --check
   ruff check --select E9,F .
   ```
@@ -105,7 +104,7 @@ git pull origin main
 super-dev doctor && odoo-dev doctor
 ```
 
-**Model Routing Note**: Deterministic CLI/MCP tools catch syntax, security, schema, and layout bugs reliably across all model tiers, while complex architectural design and multi-file root-cause debugging still benefit from flagship reasoning models.
+**Scope & Limitations**: `piwd005-Ai` provides deterministic verification, project intelligence, memory provenance, and provider routing; it orchestrates your chosen AI client (Claude Code, Codex, Gemini/Antigravity, Ollama) rather than embedding its own LLM weights, and relies on external tools (`ruff`, `semgrep`, `gitleaks`, `bwrap`) when installed for deeper inter-procedural SAST or OS container sandboxing.
 
 ---
 

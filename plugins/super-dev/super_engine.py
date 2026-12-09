@@ -5,7 +5,6 @@ Industry-wide polyglot engineering, security auditing, web verification,
 API validation, and architectural design engine.
 """
 
-import ast
 import importlib.util
 import json
 import os
@@ -18,9 +17,16 @@ import time
 from typing import Dict, List, Optional
 
 _CUR_DIR = os.path.dirname(os.path.abspath(__file__))
-if _CUR_DIR not in sys.path:
-    sys.path.insert(0, _CUR_DIR)
-import security_guard
+_REPO_ROOT = os.path.dirname(os.path.dirname(_CUR_DIR))
+for _p in (
+    _CUR_DIR,
+    os.path.join(_REPO_ROOT, "src"),
+    os.path.expanduser("~/.local/share/piwd005-ai/src"),
+):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+import security_guard  # noqa: E402
+from piwd005_core import intelligence, providers, router, sast  # noqa: E402
 
 # Optional dependencies handled defensively
 try:
@@ -194,241 +200,12 @@ def super_doctor() -> str:
 # 2. Universal AST & Security Vulnerability Auditor
 # ==============================================================================
 
-class SecurityVisitor(ast.NodeVisitor):
-    """AST visitor to detect security vulnerabilities in Python source code."""
-
-    def __init__(self, filename: str):
-        self.filename = filename
-        self.findings = []
-
-    def visit_Call(self, node: ast.Call):
-        func_name = ""
-        if isinstance(node.func, ast.Name):
-            func_name = node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            func_name = node.func.attr
-
-        # 1. Dangerous eval/exec
-        if func_name in ("eval", "exec"):
-            self.findings.append({
-                "severity": "CRITICAL",
-                "line": node.lineno,
-                "type": "Code Injection",
-                "message": f"Use of dangerous dynamic execution function '{func_name}()'. Use safe parsing (e.g. ast.literal_eval or json.loads)."
-            })
-
-        # 2. Insecure deserialization
-        if func_name in ("loads", "load") and isinstance(getattr(node, 'func', None), ast.Attribute):
-            val = getattr(node.func, 'value', None)
-            if isinstance(val, ast.Name) and val.id == "pickle":
-                self.findings.append({
-                    "severity": "CRITICAL",
-                    "line": node.lineno,
-                    "type": "Insecure Deserialization",
-                    "message": "Use of unsafe 'pickle.loads()'. Deserializing untrusted data can lead to arbitrary remote code execution."
-                })
-            elif isinstance(val, ast.Name) and val.id == "yaml" and func_name == "load":
-                loader_safe = any(
-                    kw.arg == "Loader" and "SafeLoader" in ast.dump(kw.value)
-                    for kw in getattr(node, "keywords", [])
-                )
-                if not loader_safe:
-                    self.findings.append({
-                        "severity": "HIGH",
-                        "line": node.lineno,
-                        "type": "Insecure Deserialization",
-                        "message": "Use of 'yaml.load()' without SafeLoader. Use 'yaml.safe_load()' instead."
-                    })
-
-        # 3. Command injection via os.system / os.popen / os.exec* or subprocess(..., shell=True)
-        if isinstance(getattr(node, 'func', None), ast.Attribute):
-            val = getattr(node.func, 'value', None)
-            if isinstance(val, ast.Name) and val.id == "os" and (func_name in ("system", "popen") or func_name.startswith("exec")):
-                self.findings.append({
-                    "severity": "HIGH",
-                    "line": node.lineno,
-                    "type": "Command Injection",
-                    "message": f"Use of unescaped 'os.{func_name}()'. Use 'subprocess.run()' with arguments list and 'shell=False'."
-                })
-            elif isinstance(val, ast.Name) and val.id == "subprocess" and func_name in ("run", "Popen", "call", "check_call", "check_output"):
-                for kw in getattr(node, "keywords", []):
-                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                        self.findings.append({
-                            "severity": "CRITICAL",
-                            "line": node.lineno,
-                            "type": "Command Injection",
-                            "message": f"Use of 'subprocess.{func_name}(..., shell=True)'. Pass argv list with 'shell=False'."
-                        })
-
-        # 4. SQL Injection via string interpolation in execute()
-        if func_name == "execute":
-            if node.args:
-                first_arg = node.args[0]
-                if isinstance(first_arg, ast.JoinedStr):  # f-string
-                    self.findings.append({
-                        "severity": "CRITICAL",
-                        "line": node.lineno,
-                        "type": "SQL Injection",
-                        "message": "SQL query formed using Python f-string in .execute(). Always use parameterized queries: .execute('SELECT ... WHERE id = %s', [id])."
-                    })
-                elif isinstance(first_arg, ast.BinOp) and isinstance(first_arg.op, (ast.Mod, ast.Add)):  # % or +
-                    self.findings.append({
-                        "severity": "CRITICAL",
-                        "line": node.lineno,
-                        "type": "SQL Injection",
-                        "message": "SQL query formed using string concatenation/formatting (%) in .execute(). Use parameterized queries."
-                    })
-
-        self.generic_visit(node)
+SecurityVisitor = sast.SecurityVisitor
 
 
 def super_sec_audit(target_path: str) -> str:
-    """Static Application Security Testing (SAST) heuristic & Python AST auditor.
-
-    Scans Python (AST), JS/TS, PHP, Kotlin/Java/Android, Go, Ruby, C#, Terraform,
-    SQL, and config files for OWASP patterns and secrets.
-    """
-    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
-    if not ok_t:
-        return target_or_err
-    target_path = target_or_err
-
-    scan_exts = (
-        ".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".sql", ".php", ".phtml",
-        ".json", ".yaml", ".yml", ".kt", ".kts", ".java", ".tf", ".rb", ".cs",
-    )
-    files_to_scan = []
-    if os.path.isdir(target_path):
-        for root, dirs, files in os.walk(target_path):
-            dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".gradle", "target")]
-            for f in files:
-                if f.endswith(scan_exts) or f == "AndroidManifest.xml":
-                    files_to_scan.append(os.path.join(root, f))
-    else:
-        files_to_scan.append(target_path)
-
-    findings = []
-    scan_errors = []
-    files_scanned = 0
-    files_skipped = 0
-
-    SECRET_PATTERNS = [
-        (re.compile(r"""(?:api[_-]?key|secret|token|password|auth[_-]?token|jwt[_-]?secret|client[_-]?secret)\s*[:=]\s*['"][A-Za-z0-9_\-\.]{12,}['"]""", re.IGNORECASE), "Exposed Secret / API Key"),
-        (re.compile(r"""-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"""), "Hardcoded Private Key"),
-        (re.compile(r"""ghp_[A-Za-z0-9]{20,}"""), "GitHub Personal Access Token"),
-        (re.compile(r"""glpat-[0-9A-Za-z_-]{16,}"""), "GitLab Personal Access Token"),
-        (re.compile(r"""xox[baprs]-[0-9A-Za-z-]{10,}"""), "Slack Token"),
-        (re.compile(r"""npm_[0-9A-Za-z]{20,}"""), "npm Access Token"),
-        (re.compile(r"""hf_[0-9A-Za-z]{20,}"""), "HuggingFace Token"),
-        (re.compile(r"""SG\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{16,}"""), "SendGrid API Key"),
-        (re.compile(r"""rzp_(?:live|test)_[0-9A-Za-z]{10,}"""), "Razorpay Key"),
-        (re.compile(r"""AKIA[0-9A-Z]{16}"""), "AWS Access Key ID"),
-    ]
-
-    JS_VULN_PATTERNS = [
-        (re.compile(r"""dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:"""), "HIGH", "XSS Risk", "Use of dangerouslySetInnerHTML without verified DOMPurify sanitization."),
-        (re.compile(r"""\bdocument\.write\s*\("""), "HIGH", "XSS Risk", "Use of document.write() can introduce DOM-based XSS."),
-        (re.compile(r"""\binnerHTML\s*=\s*`.*?\$\{.*?\}"""), "HIGH", "DOM XSS", "Dynamic template interpolation into innerHTML. Use textContent or React safe binding."),
-    ]
-
-    PHP_VULN_PATTERNS = [
-        (re.compile(r"""\$this->db->query\s*\(\s*["'].*?\$[a-zA-Z_].*?["']\s*\)"""), "CRITICAL", "CodeIgniter SQL Injection", "Raw string interpolation in $this->db->query(). Use Query Builder or bound parameters: $this->db->query($sql, array($val))."),
-        (re.compile(r"""(?:DB::raw|whereRaw|havingRaw|orderByRaw|selectRaw)\s*\(\s*["'].*?\$[a-zA-Z_].*?["']\s*\)"""), "CRITICAL", "Laravel SQL Injection", "Raw variable interpolation in DB::raw() or whereRaw(). Use parameter bindings: whereRaw('... = ?', [$val])."),
-        (re.compile(r"""\{!!\s*\$[a-zA-Z_].*?\s*!!\}"""), "HIGH", "Blade XSS Vulnerability", "Unescaped output {!! $var !!} in Blade template. Use safe {{ $var }} or sanitize with HTMLPurifier."),
-        (re.compile(r"""\bunserialize\s*\(\s*\$[a-zA-Z_]"""), "CRITICAL", "Insecure PHP Deserialization", "Unsafe unserialize() on dynamic input allows Object Injection / RCE. Use json_decode() instead."),
-        (re.compile(r"""\$config\['csrf_protection'\]\s*=\s*(?:FALSE|false|0)\s*;"""), "HIGH", "CodeIgniter CSRF Disabled", "CSRF protection explicitly disabled in config.php. Set $config['csrf_protection'] = TRUE;"),
-    ]
-
-    ANDROID_VULN_PATTERNS = [
-        (re.compile(r"""setJavaScriptEnabled\s*\(\s*true\s*\)"""), "MEDIUM", "Android WebView JS Enabled", "Verify WebView only loads trusted HTTPS origins when JavaScript is enabled."),
-        (re.compile(r"""addJavascriptInterface\s*\("""), "HIGH", "Android WebView JS Bridge", "addJavascriptInterface exposes Java/Kotlin methods to web content; validate origins and @JavascriptInterface surface."),
-        (re.compile(r"""(?:ALLOW_ALL_HOSTNAME_VERIFIER|TrustAllX509TrustManager|checkServerTrusted\s*\([^)]*\)\s*\{\s*\})"""), "CRITICAL", "Android Insecure TLS Validation", "Disabled TLS certificate/hostname verification exposes traffic to MITM attacks."),
-        (re.compile(r"""android:usesCleartextTraffic\s*=\s*["']true["']"""), "HIGH", "Android Cleartext Traffic", "usesCleartextTraffic=\"true\" permits unencrypted HTTP; enforce HTTPS via Network Security Config."),
-        (re.compile(r"""android:debuggable\s*=\s*["']true["']"""), "HIGH", "Android Debuggable Manifest", "Hardcoded android:debuggable=\"true\" must not ship in release builds."),
-        (re.compile(r"""MODE_WORLD_(?:READABLE|WRITEABLE)"""), "HIGH", "Android World-Accessible Storage", "MODE_WORLD_READABLE/WRITEABLE exposes app files; use private storage or FileProvider."),
-    ]
-
-    TERRAFORM_VULN_PATTERNS = [
-        (re.compile(r"""0\.0\.0\.0/0"""), "HIGH", "Terraform Open Network Exposure", "CIDR 0.0.0.0/0 detected; restrict ingress/security group ranges to known IPs."),
-        (re.compile(r"""publicly_accessible\s*=\s*true"""), "HIGH", "Terraform Public Resource", "publicly_accessible = true exposes database/compute directly to the internet."),
-        (re.compile(r"""acl\s*=\s*["']public-read(?:-write)?["']"""), "HIGH", "Terraform Public Storage ACL", "Public S3 ACL detected; enforce private buckets and block public access."),
-    ]
-
-    for file_path in files_to_scan:
-        rel_path = os.path.relpath(file_path, target_path) if os.path.isdir(target_path) else os.path.basename(file_path)
-        ok_read, content_or_err = security_guard.read_bounded_text(file_path)
-        if not ok_read:
-            files_skipped += 1
-            scan_errors.append(f"{rel_path}: {content_or_err}")
-            continue
-
-        files_scanned += 1
-        content = content_or_err
-
-        # 1. Python AST Scan
-        if file_path.endswith(".py"):
-            try:
-                tree = ast.parse(content, filename=file_path)
-                visitor = SecurityVisitor(rel_path)
-                visitor.visit(tree)
-                for finding in visitor.findings:
-                    findings.append(f"[{finding['severity']}] {rel_path}:{finding['line']} - {finding['type']}: {finding['message']}")
-            except SyntaxError as exc:
-                scan_errors.append(f"{rel_path}: SyntaxError line {exc.lineno}")
-            except Exception as exc:
-                scan_errors.append(f"{rel_path}: AST parse error ({exc})")
-
-        # 2. Text / Secret / JS / PHP / Android / Terraform Pattern Scan
-        is_test_fixture = any(t in rel_path.lower() for t in ("test", "fixture", "mock", "example"))
-        for line_no, line in enumerate(content.splitlines(), start=1):
-            for pat, desc in SECRET_PATTERNS:
-                if pat.search(line):
-                    sev = "LOW/TEST-FIXTURE" if is_test_fixture else "CRITICAL"
-                    findings.append(f"[{sev}] {rel_path}:{line_no} - {desc}: Potential hardcoded secret pattern detected. Verify and move real secrets to environment variables.")
-                    break
-
-            if file_path.endswith((".js", ".jsx", ".ts", ".tsx")):
-                for pat, sev, vtype, msg in JS_VULN_PATTERNS:
-                    if pat.search(line):
-                        findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
-
-            if file_path.endswith((".php", ".phtml", ".blade.php")):
-                for pat, sev, vtype, msg in PHP_VULN_PATTERNS:
-                    if pat.search(line):
-                        findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
-
-            if file_path.endswith((".kt", ".kts", ".java")) or os.path.basename(file_path) == "AndroidManifest.xml":
-                for pat, sev, vtype, msg in ANDROID_VULN_PATTERNS:
-                    if pat.search(line):
-                        findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
-
-            if file_path.endswith(".tf"):
-                for pat, sev, vtype, msg in TERRAFORM_VULN_PATTERNS:
-                    if pat.search(line):
-                        findings.append(f"[{sev}] {rel_path}:{line_no} - {vtype}: {msg}")
-
-    report = [
-        "==================================================",
-        "🛡️ STATIC & AST SECURITY AUDIT REPORT",
-        "==================================================",
-        f"Discovered: {len(files_to_scan)} | Scanned: {files_scanned} | Skipped: {files_skipped} | Errors: {len(scan_errors)} under '{target_path}'",
-    ]
-    if scan_errors:
-        report.append(f"⚠ Scan Warnings/Errors ({len(scan_errors)}):")
-        for se in scan_errors[:10]:
-            report.append(f"  - {se}")
-    if findings:
-        report.append(f"Findings Detected: {len(findings)}\n")
-        report.extend(findings)
-        report.append("\n⛔ SECURITY VERDICT: ACTION REQUIRED - Review and fix identified findings before deployment.")
-    elif scan_errors:
-        report.append(f"\n⚠️ SECURITY VERDICT: INCOMPLETE ({len(scan_errors)} file(s) failed to scan/parse)")
-    else:
-        report.append("✅ SECURITY VERDICT: NO ISSUES DETECTED BY ENABLED STATIC CHECKS")
-        report.append("Note: Static/AST pattern checks do not replace full data-flow SAST or manual security review.")
-    report.append("==================================================")
-
-    return "\n".join(report)
+    """Polyglot AST & pattern Static Application Security Testing (SAST) auditor."""
+    return sast.run_sec_audit(target_path)
 
 
 # ==============================================================================
@@ -1033,81 +810,32 @@ class {clean_name} extends BaseController
 # ==============================================================================
 
 def super_discover(target_path: str = ".") -> str:
-    """Auto-detect project stacks, test runners, env configs, and entry points."""
-    root = os.path.abspath(target_path)
-    stacks: List[str] = []
-    configs: List[str] = []
-    test_cmds: List[str] = []
+    """Auto-detect languages, frameworks, databases, cloud/infra, configs, and test runners."""
+    return json.dumps(intelligence.discover_project(target_path), indent=2)
 
-    if os.path.isfile(os.path.join(root, "__manifest__.py")):
-        stacks.append("Odoo Addon")
-        test_cmds.append(f"odoo-dev full-audit {root}")
-    if os.path.isfile(os.path.join(root, "artisan")):
-        stacks.append("Laravel PHP")
-        test_cmds.append("php artisan test")
-    elif os.path.isfile(os.path.join(root, "spark")):
-        stacks.append("CodeIgniter 4")
-        test_cmds.append("vendor/bin/phpunit")
-    elif os.path.isfile(os.path.join(root, "composer.json")):
-        stacks.append("PHP")
-    if os.path.isfile(os.path.join(root, "package.json")):
-        try:
-            with open(os.path.join(root, "package.json"), "r", encoding="utf-8") as f:
-                pkg = json.load(f)
-            deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
-            if "next" in deps:
-                stacks.append("Next.js")
-            elif "react" in deps:
-                stacks.append("React")
-            else:
-                stacks.append("Node.js")
-            if pkg.get("scripts", {}).get("test"):
-                test_cmds.append("npm test")
-        except Exception:
-            stacks.append("Node.js")
-    if os.path.isfile(os.path.join(root, "pyproject.toml")) or os.path.isfile(os.path.join(root, "requirements.txt")):
-        stacks.append("Python")
-        if os.path.isdir(os.path.join(root, "tests")):
-            test_cmds.append("pytest -q")
-    if os.path.isfile(os.path.join(root, "build.gradle.kts")) or os.path.isfile(os.path.join(root, "build.gradle")):
-        stacks.append("Android / Gradle")
-        if os.path.isfile(os.path.join(root, "gradlew")):
-            test_cmds.append("./gradlew test")
-    if os.path.isfile(os.path.join(root, "go.mod")):
-        stacks.append("Go")
-        test_cmds.append("go test ./...")
-    if os.path.isfile(os.path.join(root, "Cargo.toml")):
-        stacks.append("Rust")
-        test_cmds.append("cargo test")
-    if os.path.isfile(os.path.join(root, "pom.xml")):
-        stacks.append("Java / Maven")
-        test_cmds.append("mvn test")
-    if os.path.isfile(os.path.join(root, "pubspec.yaml")):
-        stacks.append("Flutter / Dart")
-        test_cmds.append("flutter test")
-    if os.path.isfile(os.path.join(root, "Gemfile")):
-        stacks.append("Ruby")
-        test_cmds.append("bundle exec rspec")
-    if any(fn.endswith((".csproj", ".sln")) for fn in os.listdir(root) if os.path.isfile(os.path.join(root, fn))):
-        stacks.append(".NET / C#")
-        test_cmds.append("dotnet test")
-    if any(fn.endswith(".tf") for fn in os.listdir(root) if os.path.isfile(os.path.join(root, fn))):
-        stacks.append("Terraform")
-        test_cmds.append("terraform validate")
 
-    for cfg in (".env", "odoo.conf", "docker-compose.yml", "docker-compose.yaml", "tsconfig.json", "Dockerfile", "go.mod", "Cargo.toml", "pom.xml", "pubspec.yaml"):
-        if os.path.isfile(os.path.join(root, cfg)):
-            configs.append(cfg)
+def super_intelligence(target_path: str = ".") -> str:
+    """Deep incremental project intelligence: API endpoints, DB models, dependency graph, infra, and boundaries."""
+    return json.dumps(intelligence.analyze_project_intelligence(target_path), indent=2)
 
-    return json.dumps(
-        {
-            "path": root,
-            "stacks": stacks or ["Generic"],
-            "configs": configs,
-            "recommended_commands": test_cmds,
-        },
-        indent=2,
+
+def super_model_route(
+    task_complexity: str = "balanced",
+    requires_tools: bool = True,
+    min_context: int = 16000,
+    privacy_mode: str = "standard",
+    preferred_provider: str = "",
+) -> str:
+    """Compute a provider-independent model routing, fallback, and cost/timeout policy plan."""
+    orch = providers.ProviderOrchestrator()
+    plan = orch.select_chain(
+        task_complexity=task_complexity,
+        requires_tools=requires_tools,
+        min_context=int(min_context),
+        privacy_mode=privacy_mode,
+        preferred_provider=preferred_provider,
     )
+    return json.dumps(plan, indent=2)
 
 
 def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
@@ -1208,13 +936,14 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     if linter_notes:
         lines.append("\n[4] Native Linters & External Scanners:\n - " + "\n - ".join(linter_notes))
 
-    # 5. Optional native test / typecheck runner (uses minimal scrubbed env)
+    # 5. Optional native test / typecheck runner (scrubbed env + optional bwrap sandbox)
     if run_tests:
         safe_env = {
             k: os.environ[k]
             for k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR")
             if k in os.environ
         }
+        use_bwrap = os.environ.get("PIWD005_SANDBOX_TESTS") == "1" and shutil.which("bwrap") is not None
         test_cmds = []
         if os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
             test_cmds.append(["npx", "--no-install", "tsc", "--noEmit"])
@@ -1226,16 +955,22 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
             test_cmds.append(["./gradlew", "test"])
 
         for cmd in test_cmds:
+            exec_cmd = (
+                ["bwrap", "--ro-bind", "/usr", "/usr", "--bind", root, root, "--unshare-net", "--die-with-parent", "--chdir", root] + cmd
+                if use_bwrap
+                else cmd
+            )
+            mode_lbl = "sandboxed:bwrap" if use_bwrap else "scrubbed-env"
             try:
-                tr = subprocess.run(cmd, cwd=root, env=safe_env, capture_output=True, text=True, timeout=120)
+                tr = subprocess.run(exec_cmd, cwd=root, env=safe_env, capture_output=True, text=True, timeout=120)
                 status = "PASS" if tr.returncode == 0 else "FAIL"
                 if tr.returncode != 0:
                     failed = True
                 tail = (tr.stdout + "\n" + tr.stderr).strip().splitlines()[-6:]
-                lines.append(f"\n[5] Native Test ({' '.join(cmd)}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
+                lines.append(f"\n[5] Native Test ({' '.join(cmd)} | {mode_lbl}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
             except Exception as exc:
                 failed = True
-                lines.append(f"\n[5] Native Test ({' '.join(cmd)}): ERROR ({security_guard.redact_secrets(str(exc))})")
+                lines.append(f"\n[5] Native Test ({' '.join(cmd)} | {mode_lbl}): ERROR ({security_guard.redact_secrets(str(exc))})")
 
     lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
     lines.append("==================================================")
@@ -1948,107 +1683,9 @@ def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500
     )
 
 
-def _find_skills_dir() -> Optional[str]:
-    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    for cand in (
-        os.path.join(repo_root, "skills"),
-        os.path.expanduser("~/.gemini/config/skills"),
-        os.path.expanduser("~/.agents/skills"),
-        os.path.expanduser("~/.claude/skills"),
-    ):
-        if os.path.isdir(cand):
-            return cand
-    return None
-
-
 def super_route(task: str, target_path: str = ".", limit: int = 5) -> str:
-    """Route a task + repository stack to the top matching skills and MCP tools."""
-    ok_t, target_or_err = security_guard.validate_dir_or_file(target_path)
-    root = target_or_err if ok_t else os.path.abspath(".")
-    disc = json.loads(super_discover(root))
-    stacks = disc.get("stacks", ["Generic"])
-    task_low = (task or "").lower()
-    task_tokens = {w for w in re.findall(r"[a-z0-9]{2,}", task_low) if w not in {"the", "and", "for", "with", "this", "that", "from", "into"}}
-    is_odoo = ("Odoo Addon" in stacks) or any(k in task_tokens for k in ("odoo", "qweb", "owl", "erp", "ir", "stock", "account"))
-
-    stack_tokens = set()
-    for st in stacks:
-        stack_tokens.update(re.findall(r"[a-z0-9]{2,}", st.lower()))
-
-    skills_dir = _find_skills_dir()
-    scored = []
-    if skills_dir:
-        for entry in sorted(os.listdir(skills_dir)):
-            sfile = os.path.join(skills_dir, entry, "SKILL.md")
-            if not os.path.isfile(sfile):
-                continue
-            with open(sfile, "r", encoding="utf-8", errors="ignore") as f:
-                head = f.read(1200)
-            name_low = entry.lower()
-            desc = ""
-            m_desc = re.search(r"(?im)^description:\s*(.+)$", head)
-            if m_desc:
-                desc = m_desc.group(1).strip()
-            hay = f"{name_low} {desc.lower()}"
-            hay_tokens = set(re.findall(r"[a-z0-9]{2,}", hay))
-
-            if name_low.startswith("odoo-") and not is_odoo:
-                continue
-
-            score = 0
-            for tok in task_tokens:
-                if tok in name_low:
-                    score += 5
-                elif tok in hay_tokens:
-                    score += 2
-            for stok in stack_tokens:
-                if stok in name_low:
-                    score += 4
-                elif stok in hay_tokens:
-                    score += 1
-            if "android" in stack_tokens and "android" in name_low:
-                score += 4
-            if "laravel" in stack_tokens and "laravel" in name_low:
-                score += 5
-            if "codeigniter" in stack_tokens and "codeigniter" in name_low:
-                score += 5
-            if "next" in stack_tokens or "react" in stack_tokens:
-                if any(k in name_low for k in ("react", "frontend", "responsive")):
-                    score += 4
-            if score > 0:
-                scored.append((score, entry, desc[:140]))
-
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    top_n = max(1, min(int(limit), 10))
-    recommended_skills = [
-        {"skill": name, "score": sc, "description": desc}
-        for sc, name, desc in scored[:top_n]
-    ]
-
-    tools = ["super_context", "super_verify"]
-    if any(k in task_low for k in ("security", "audit", "vuln", "owasp", "secret", "sast", "injection", "xss", "csrf", "auth")):
-        tools.append("super_sec_audit")
-    if any(k in task_low for k in ("ui", "web", "css", "layout", "mobile", "browser", "screenshot")):
-        tools.extend(["super_web_audit", "super_web_capture"])
-    if any(k in task_low for k in ("db", "sql", "postgres", "sqlite", "index", "migration")) and "sql injection" not in task_low:
-        tools.append("super_db_check")
-    if any(k in task_tokens for k in ("api", "endpoint", "latency", "slo", "health")):
-        tools.extend(["super_api_test", "super_slo_probe"])
-    if any(k in task_low for k in ("memory", "remember", "preference", "decision")):
-        tools.extend(["memory_search", "memory_save"])
-    if is_odoo:
-        tools.extend(["odoo_pre_upgrade_audit", "odoo_validate_xml", "odoo_pylint"])
-
-    return json.dumps(
-        {
-            "task": task,
-            "path": root,
-            "detected_stacks": stacks,
-            "recommended_skills": recommended_skills,
-            "recommended_tools": list(dict.fromkeys(tools)),
-        },
-        indent=2,
-    )
+    """Route a task + repository stack to the top matching skills, tools, and model tier."""
+    return router.route_task(task, target_path=target_path, limit=limit)
 
 
 

@@ -1,6 +1,6 @@
 {
   "name": "super_discover",
-  "description": "Auto-detect project stacks (Odoo, Laravel, Next/React, Python, Android), configs, and test commands.",
+  "description": "Auto-detect project stacks, databases, cloud/infra, configs, and test commands.",
   "parameters": {
     "properties": {
       "path": {

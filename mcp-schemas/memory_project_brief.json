@@ -1,6 +1,6 @@
 {
   "name": "memory_project_brief",
-  "description": "Return global preferences plus project-specific decisions and fixes for the active workspace.",
+  "description": "Return global preferences plus active project-scoped architecture/decisions/fixes.",
   "parameters": {
     "properties": {
       "project_path": {

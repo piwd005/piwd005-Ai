@@ -1,0 +1,35 @@
+{
+  "name": "super_model_route",
+  "description": "Select a provider-independent model routing, fallback, and cost/timeout policy chain.",
+  "parameters": {
+    "properties": {
+      "task_complexity": {
+        "default": "balanced",
+        "title": "Task Complexity",
+        "type": "string"
+      },
+      "requires_tools": {
+        "default": true,
+        "title": "Requires Tools",
+        "type": "boolean"
+      },
+      "min_context": {
+        "default": 16000,
+        "title": "Min Context",
+        "type": "integer"
+      },
+      "privacy_mode": {
+        "default": "standard",
+        "title": "Privacy Mode",
+        "type": "string"
+      },
+      "preferred_provider": {
+        "default": "",
+        "title": "Preferred Provider",
+        "type": "string"
+      }
+    },
+    "title": "super_model_routeArguments",
+    "type": "object"
+  }
+}

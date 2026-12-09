@@ -5,7 +5,7 @@
     "task": "build FastAPI user authentication API with PostgreSQL indexing",
     "stack_files": ["pyproject.toml"],
     "expect_any_skill": ["fastapi-backend", "postgres-dba-guru", "fullstack-architect"],
-    "expect_tools": ["super_db_check"],
+    "expect_tools": ["super_db_check", "super_intelligence"],
     "forbid_skill_prefix": "odoo-"
   },
   {
@@ -39,6 +39,34 @@
     "filename": "MainActivity.kt",
     "content": "webView.settings.setJavaScriptEnabled(true)\nval verifier = ALLOW_ALL_HOSTNAME_VERIFIER\n",
     "expect_in_output": ["CRITICAL", "Android Insecure TLS Validation", "Android WebView JS Enabled"]
+  },
+  {
+    "id": "sast-go-shell-sqli",
+    "type": "sast",
+    "filename": "handler.go",
+    "content": "package main\nfunc q() { _ = fmt.Sprintf(\"SELECT * FROM users WHERE id=%s\", id); exec.Command(\"sh\", \"-c\", cmd) }\n",
+    "expect_in_output": ["CRITICAL", "Go SQL String Formatting", "Go Shell Command Injection"]
+  },
+  {
+    "id": "sast-c-unsafe-buffer",
+    "type": "sast",
+    "filename": "parser.c",
+    "content": "void f(char *dst, char *src) { strcpy(dst, src); system(\"ls\"); }\n",
+    "expect_in_output": ["HIGH", "C/C++ Unsafe Buffer Function", "C/C++ Shell Execution"]
+  },
+  {
+    "id": "sast-aiml-torch-load",
+    "type": "sast",
+    "filename": "infer.py",
+    "content": "import torch\nmodel = torch.load('ckpt.pt')\n",
+    "expect_in_output": ["HIGH", "AI/ML Unsafe Model Load"]
+  },
+  {
+    "id": "sast-k8s-privileged",
+    "type": "sast",
+    "filename": "deploy.yaml",
+    "content": "apiVersion: apps/v1\nkind: Deployment\nspec:\n  securityContext:\n    privileged: true\n",
+    "expect_in_output": ["CRITICAL", "Kubernetes Privileged Container"]
   },
   {
     "id": "sast-terraform-open-cidr",

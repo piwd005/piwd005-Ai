@@ -1,6 +1,6 @@
 {
   "name": "super_route",
-  "description": "Recommend the top matching skills and MCP/CLI tools for a given task and repository.",
+  "description": "Recommend the top matching skills, MCP/CLI tools, and model tier for a given task and repository.",
   "parameters": {
     "properties": {
       "task": {

@@ -1,6 +1,6 @@
 {
   "name": "memory_search",
-  "description": "Search stored personal memories, decisions, preferences, and past bug fixes.",
+  "description": "Search stored personal/project engineering memories via FTS5 BM25 or LIKE fallback.",
   "parameters": {
     "properties": {
       "query": {
@@ -16,6 +16,11 @@
         "default": "",
         "title": "Kind",
         "type": "string"
+      },
+      "include_inactive": {
+        "default": false,
+        "title": "Include Inactive",
+        "type": "boolean"
       },
       "limit": {
         "default": 10,

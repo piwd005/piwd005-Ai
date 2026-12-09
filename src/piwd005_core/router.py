@@ -1,0 +1,119 @@
+"""Domain-pack & skill/tool orchestrator for Piwd005-Ai."""
+
+import json
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+from piwd005_core import intelligence, providers, security
+
+
+def _find_skills_dir() -> Optional[str]:
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for cand in (
+        os.path.join(repo_root, "skills"),
+        os.path.expanduser("~/.gemini/config/skills"),
+        os.path.expanduser("~/.agents/skills"),
+        os.path.expanduser("~/.claude/skills"),
+    ):
+        if os.path.isdir(cand):
+            return cand
+    return None
+
+
+def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
+    """Route task + repo stacks into domain packs, top matching skills, MCP tools, and model tier."""
+    ok_t, target_or_err = security.validate_dir_or_file(target_path)
+    root = target_or_err if ok_t else os.path.abspath(".")
+    disc = intelligence.discover_project(root)
+    stacks = disc.get("stacks", ["Generic"])
+    task_low = (task or "").lower()
+    task_tokens = {
+        w for w in re.findall(r"[a-z0-9]{2,}", task_low)
+        if w not in {"the", "and", "for", "with", "this", "that", "from", "into"}
+    }
+    is_odoo = ("Odoo Addon" in stacks) or any(
+        k in task_tokens for k in ("odoo", "qweb", "owl", "erp", "ir", "stock", "account")
+    )
+
+    stack_tokens = set()
+    for st in stacks:
+        stack_tokens.update(re.findall(r"[a-z0-9]{2,}", st.lower()))
+
+    skills_dir = _find_skills_dir()
+    scored: List[tuple] = []
+    if skills_dir:
+        for entry in sorted(os.listdir(skills_dir)):
+            sfile = os.path.join(skills_dir, entry, "SKILL.md")
+            if not os.path.isfile(sfile):
+                continue
+            with open(sfile, "r", encoding="utf-8", errors="ignore") as f:
+                head = f.read(1200)
+            name_low = entry.lower()
+            desc = ""
+            m_desc = re.search(r"(?im)^description:\s*(.+)$", head)
+            if m_desc:
+                desc = m_desc.group(1).strip()
+            hay_tokens = set(re.findall(r"[a-z0-9]{2,}", f"{name_low} {desc.lower()}"))
+
+            if name_low.startswith("odoo-") and not is_odoo:
+                continue
+
+            score = 0
+            for tok in task_tokens:
+                if tok in name_low:
+                    score += 5
+                elif tok in hay_tokens:
+                    score += 2
+            for stok in stack_tokens:
+                if stok in name_low:
+                    score += 4
+                elif stok in hay_tokens:
+                    score += 1
+            if "android" in stack_tokens and "android" in name_low:
+                score += 4
+            if "laravel" in stack_tokens and "laravel" in name_low:
+                score += 5
+            if "codeigniter" in stack_tokens and "codeigniter" in name_low:
+                score += 5
+            if ("next" in stack_tokens or "react" in stack_tokens) and any(
+                k in name_low for k in ("react", "frontend", "responsive")
+            ):
+                score += 4
+            if score > 0:
+                scored.append((score, entry, desc[:140]))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    top_n = max(1, min(int(limit), 10))
+    recommended_skills = [
+        {"skill": name, "score": sc, "description": desc}
+        for sc, name, desc in scored[:top_n]
+    ]
+
+    tools = ["super_context", "super_intelligence", "super_verify"]
+    if any(k in task_low for k in ("security", "audit", "vuln", "owasp", "secret", "sast", "injection", "xss", "csrf", "auth")):
+        tools.append("super_sec_audit")
+    if any(k in task_low for k in ("ui", "web", "css", "layout", "mobile", "browser", "screenshot")):
+        tools.extend(["super_web_audit", "super_web_capture"])
+    if any(k in task_low for k in ("db", "sql", "postgres", "sqlite", "index", "migration")) and "sql injection" not in task_low:
+        tools.append("super_db_check")
+    if any(k in task_tokens for k in ("api", "endpoint", "latency", "slo", "health")):
+        tools.extend(["super_api_test", "super_slo_probe"])
+    if any(k in task_low for k in ("memory", "remember", "preference", "decision")):
+        tools.extend(["memory_search", "memory_save"])
+    if is_odoo:
+        tools.extend(["odoo_pre_upgrade_audit", "odoo_validate_xml", "odoo_pylint"])
+
+    complexity = "reasoning" if any(k in task_low for k in ("architect", "deadlock", "refactor", "security", "audit", "migration")) else "balanced"
+    model_plan = providers.ProviderOrchestrator().select_chain(task_complexity=complexity)
+
+    payload: Dict[str, Any] = {
+        "task": task,
+        "path": root,
+        "detected_stacks": stacks,
+        "recommended_skills": recommended_skills,
+        "recommended_tools": list(dict.fromkeys(tools)),
+        "recommended_model_tier": complexity,
+        "primary_model": model_plan.get("primary"),
+    }
+    return json.dumps(payload, indent=2)

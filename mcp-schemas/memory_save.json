@@ -1,6 +1,6 @@
 {
   "name": "memory_save",
-  "description": "Save a personal preference, architecture decision, verified fix, or note (secrets are auto-redacted).",
+  "description": "Save structured engineering knowledge with provenance, confidence, and verification guard (secrets redacted).",
   "parameters": {
     "properties": {
       "title": {
@@ -25,6 +25,21 @@
         "default": "",
         "title": "Tags",
         "type": "string"
+      },
+      "provenance": {
+        "default": "",
+        "title": "Provenance",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.7,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "verified": {
+        "default": false,
+        "title": "Verified",
+        "type": "boolean"
       }
     },
     "required": [

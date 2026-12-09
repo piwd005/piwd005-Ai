@@ -1,0 +1,27 @@
+{
+  "name": "memory_promote_verified",
+  "description": "Promote an unverified memory to 'verified' only when concrete test/command evidence is supplied.",
+  "parameters": {
+    "properties": {
+      "memory_id": {
+        "title": "Memory Id",
+        "type": "integer"
+      },
+      "evidence": {
+        "title": "Evidence",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.95,
+        "title": "Confidence",
+        "type": "number"
+      }
+    },
+    "required": [
+      "memory_id",
+      "evidence"
+    ],
+    "title": "memory_promote_verifiedArguments",
+    "type": "object"
+  }
+}

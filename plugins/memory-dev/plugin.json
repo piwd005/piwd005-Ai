@@ -1,0 +1,14 @@
+{
+  "name": "memory-dev",
+  "displayName": "Piwd005-Ai Personal Engineering Memory",
+  "version": "0.3.0",
+  "description": "Local SQLite FTS5 personal and project engineering memory with provenance tracking, confidence scoring, lifecycle management, and strict verification promotion gates.",
+  "keywords": [
+    "memory",
+    "sqlite",
+    "fts5",
+    "provenance",
+    "decisions",
+    "preferences"
+  ]
+}

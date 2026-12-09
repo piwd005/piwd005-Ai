@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Universal Super-Dev Polyglot MCP Server (17 automated tools across all stacks)."""
+"""Universal Super-Dev Polyglot MCP Server (20 automated tools across all stacks)."""
 
 import os
 import sys
@@ -7,11 +7,14 @@ from typing import Optional
 from mcp.server.mcpserver import MCPServer
 
 CUR_DIR = os.path.dirname(os.path.abspath(__file__))
-if CUR_DIR not in sys.path:
-    sys.path.insert(0, CUR_DIR)
+REPO_ROOT = os.path.dirname(os.path.dirname(CUR_DIR))
+for _p in (CUR_DIR, os.path.join(REPO_ROOT, "src"), os.path.expanduser("~/.local/share/piwd005-ai/src")):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
-import security_guard
-import super_engine
+import security_guard  # noqa: E402
+import super_engine  # noqa: E402
+from piwd005_core import audit_log  # noqa: E402
 
 server = MCPServer("super-dev")
 
@@ -23,21 +26,49 @@ def _bound_wait(wait_ms: int) -> int:
 @server.tool()
 def super_doctor() -> str:
     """Run workstation diagnostic check (Python, Node, PHP, Composer, Playwright, DB, Git, Skills)."""
-    return super_engine.super_doctor()
+    return audit_log.audited_call("super_doctor", "read", super_engine.super_doctor)
 
 
 @server.tool()
 def super_discover(path: str = ".") -> str:
-    """Auto-detect project stacks (Odoo, Laravel, Next/React, Python, Android), configs, and test commands."""
+    """Auto-detect project stacks, databases, cloud/infra, configs, and test commands."""
     ok, msg = security_guard.validate_dir_or_file(path)
-    return super_engine.super_discover(msg) if ok else msg
+    return audit_log.audited_call("super_discover", "read", super_engine.super_discover, msg, target=path) if ok else msg
+
+
+@server.tool()
+def super_intelligence(path: str = ".") -> str:
+    """Deep incremental project intelligence: API endpoints, DB models, dependency graph, infra, and boundaries."""
+    ok, msg = security_guard.validate_dir_or_file(path)
+    return audit_log.audited_call("super_intelligence", "read", super_engine.super_intelligence, msg, target=path) if ok else msg
+
+
+@server.tool()
+def super_model_route(
+    task_complexity: str = "balanced",
+    requires_tools: bool = True,
+    min_context: int = 16000,
+    privacy_mode: str = "standard",
+    preferred_provider: str = "",
+) -> str:
+    """Select a provider-independent model routing, fallback, and cost/timeout policy chain."""
+    return audit_log.audited_call(
+        "super_model_route",
+        "read",
+        super_engine.super_model_route,
+        task_complexity=task_complexity,
+        requires_tools=requires_tools,
+        min_context=min_context,
+        privacy_mode=privacy_mode,
+        preferred_provider=preferred_provider,
+    )
 
 
 @server.tool()
 def super_context(path: str = ".") -> str:
     """Codebase map: git branch, recent commits, stacks, entrypoints, and non-secret env template keys."""
     ok, msg = security_guard.validate_dir_or_file(path)
-    return super_engine.super_context(msg) if ok else msg
+    return audit_log.audited_call("super_context", "read", super_engine.super_context, msg, target=path) if ok else msg
 
 
 @server.tool()
@@ -48,78 +79,79 @@ def super_verify(path: str = ".", run_tests: bool = False) -> str:
         return msg
     if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
         return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1 (or run super-dev verify --run-tests in CLI)."
-    return super_engine.super_verify(msg, run_tests=run_tests)
+    tier = "mutating" if run_tests else "verify"
+    return audit_log.audited_call("super_verify", tier, super_engine.super_verify, msg, run_tests=run_tests, target=path)
 
 
 @server.tool()
 def super_sec_audit(path: str = ".") -> str:
     """Run static pattern + Python AST security scan with explicit file coverage and error reporting."""
     ok, msg = security_guard.validate_dir_or_file(path)
-    return super_engine.super_sec_audit(msg) if ok else msg
+    return audit_log.audited_call("super_sec_audit", "verify", super_engine.super_sec_audit, msg, target=path) if ok else msg
 
 
 @server.tool()
 def super_web_capture(url: str, viewport: str = "desktop", output: Optional[str] = None, wait_ms: int = 3000) -> str:
     """Capture single-viewport Playwright screenshot with egress filtering and detect WSOD or console/page errors."""
-    return super_engine.super_web_capture(url, output=output, viewport=viewport, wait_ms=_bound_wait(wait_ms))
+    return audit_log.audited_call("super_web_capture", "network", super_engine.super_web_capture, url, output=output, viewport=viewport, wait_ms=_bound_wait(wait_ms), target=url)
 
 
 @server.tool()
 def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 2000) -> str:
     """Run Desktop+Tablet+Mobile Playwright QA with timing, 4xx/5xx, automated a11y screening, and optional .docx report."""
-    return super_engine.super_web_audit(url, out_docx=out_docx, wait_ms=_bound_wait(wait_ms))
+    return audit_log.audited_call("super_web_audit", "network", super_engine.super_web_audit, url, out_docx=out_docx, wait_ms=_bound_wait(wait_ms), target=url)
 
 
 @server.tool()
 def super_api_test(url: str, method: str = "GET", data: Optional[str] = None) -> str:
     """Test a single HTTP API endpoint (read-only by default, redirect-validated, byte-capped) for status and latency."""
-    return super_engine.super_api_test(url, method=method, data=data)
+    return audit_log.audited_call("super_api_test", "network", super_engine.super_api_test, url, method=method, data=data, target=url)
 
 
 @server.tool()
 def super_api_suite(base_url: str, endpoints: Optional[str] = None) -> str:
     """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx and latency."""
-    return super_engine.super_api_suite(base_url, endpoints=endpoints)
+    return audit_log.audited_call("super_api_suite", "network", super_engine.super_api_suite, base_url, endpoints=endpoints, target=base_url)
 
 
 @server.tool()
 def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500) -> str:
     """Measure empirical p50/p95/p99 HTTP latency and error rate against an endpoint (1..100 requests)."""
     n = max(1, min(int(requests_count), 100))
-    return super_engine.super_slo_probe(url, requests_count=n, p95_budget_ms=max(1, int(p95_budget_ms)))
+    return audit_log.audited_call("super_slo_probe", "network", super_engine.super_slo_probe, url, requests_count=n, p95_budget_ms=max(1, int(p95_budget_ms)), target=url)
 
 
 @server.tool()
 def super_git_audit(path: str = ".") -> str:
     """Scan unstaged/staged git diffs and untracked files for secrets, conflict markers, and debug leftovers."""
     ok, msg = security_guard.validate_dir_or_file(path)
-    return super_engine.super_git_audit(msg) if ok else msg
+    return audit_log.audited_call("super_git_audit", "verify", super_engine.super_git_audit, msg, target=path) if ok else msg
 
 
 @server.tool()
 def super_diff_risk(path: str = ".") -> str:
     """Analyze git diff blast radius & risk score (LOW/MEDIUM/HIGH/CRITICAL) and recommend checks."""
     ok, msg = security_guard.validate_dir_or_file(path)
-    return super_engine.super_diff_risk(msg) if ok else msg
+    return audit_log.audited_call("super_diff_risk", "read", super_engine.super_diff_risk, msg, target=path) if ok else msg
 
 
 @server.tool()
 def super_ops_audit(path: str = ".") -> str:
     """Audit Dockerfile, docker-compose, and .env tracking for DevOps/SRE hygiene."""
     ok, msg = security_guard.validate_dir_or_file(path)
-    return super_engine.super_ops_audit(msg) if ok else msg
+    return audit_log.audited_call("super_ops_audit", "verify", super_engine.super_ops_audit, msg, target=path) if ok else msg
 
 
 @server.tool()
 def super_db_check(target: str = "", dsn_env: str = "PIWD005_DB_DSN") -> str:
     """Diagnostic read-only inspection of a SQLite file or PostgreSQL DB (prefer PIWD005_DB_DSN env var over inline passwords)."""
-    return super_engine.super_db_check(target, dsn_env=dsn_env, _block_inline_secret=True)
+    return audit_log.audited_call("super_db_check", "verify", super_engine.super_db_check, target, dsn_env=dsn_env, _block_inline_secret=True, target=dsn_env)
 
 
 @server.tool()
 def super_route(task: str, target_path: str = ".", limit: int = 5) -> str:
-    """Recommend the top matching skills and MCP/CLI tools for a given task and repository."""
-    return super_engine.super_route(task, target_path=target_path, limit=limit)
+    """Recommend the top matching skills, MCP/CLI tools, and model tier for a given task and repository."""
+    return audit_log.audited_call("super_route", "read", super_engine.super_route, task, target_path=target_path, limit=limit, target=target_path)
 
 
 @server.tool()
@@ -130,19 +162,19 @@ def super_audit_report(path: str = ".", out_docx: Optional[str] = None, url: Opt
         return msg
     if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
         return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1."
-    return super_engine.super_audit_report(msg, out_docx=out_docx, url=url, run_tests=run_tests)
+    return audit_log.audited_call("super_audit_report", "mutating", super_engine.super_audit_report, msg, out_docx=out_docx, url=url, run_tests=run_tests, target=path)
 
 
 @server.tool()
 def super_blueprint(name: str, blueprint_type: str = "fullstack", stack: str = "FastAPI + React + PostgreSQL") -> str:
     """Generate an Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix)."""
-    return super_engine.super_blueprint(name, blueprint_type=blueprint_type, stack=stack)
+    return audit_log.audited_call("super_blueprint", "read", super_engine.super_blueprint, name, blueprint_type=blueprint_type, stack=stack, target=name)
 
 
 @server.tool()
 def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
     """Generate starter unit test skeletons for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS."""
-    return super_engine.super_test_gen(source_file, output_path=output_path)
+    return audit_log.audited_call("super_test_gen", "mutating" if output_path else "read", super_engine.super_test_gen, source_file, output_path=output_path, target=source_file)
 
 
 if __name__ == "__main__":

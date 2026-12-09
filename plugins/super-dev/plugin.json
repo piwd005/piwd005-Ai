@@ -1,0 +1,23 @@
+{
+  "name": "super-dev",
+  "displayName": "Piwd005-Ai Universal Engineering Intelligence",
+  "version": "0.3.0",
+  "description": "Universal, provider-independent polyglot engineering intelligence, codebase indexing, model orchestration, SAST, visual QA, API/SLO probes, and SQLite/PostgreSQL diagnostics.",
+  "keywords": [
+    "polyglot",
+    "engineering-intelligence",
+    "sast",
+    "security",
+    "fastapi",
+    "django",
+    "laravel",
+    "react",
+    "nextjs",
+    "android",
+    "go",
+    "rust",
+    "kubernetes",
+    "terraform",
+    "postgresql"
+  ]
+}

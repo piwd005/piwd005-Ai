@@ -1,27 +1,25 @@
 # Security Architecture & Trust Boundaries
 
 ## Overview
-`piwd005-Ai` bundles two local MCP servers (`odoo-dev` and `super-dev`), CLI utilities (`bin/odoo-dev`, `bin/super-dev`), and markdown engineering skills/directives.
+`piwd005-Ai` bundles a canonical security gateway (`src/piwd005_core/security.py`), execution audit logger (`src/piwd005_core/audit_log.py`), three MCP servers (`super-dev`, `memory-dev`, and scoped `odoo-dev`), CLI utilities (`bin/super-dev`, `bin/odoo-dev`), and engineering skills/directives.
 
 ## Bundled Runtime Capabilities & Attack Surface
-Unlike instruction-only repositories, the `plugins/` runtime tools interact with:
-1. **Local Filesystem**: Static analysis (`pylint-odoo` with `--rcfile=/dev/null`), XML/manifest checks, and document parsing (`odoo_read_file`).
+1. **Local Filesystem**: Polyglot project indexing, SAST (`super_sec_audit`, `pylint-odoo --rcfile=/dev/null`), XML/manifest checks, and bounded document reads (`odoo_read_file`).
 2. **Odoo JSON-RPC (`odoorpc`)**: Live connectivity and model metadata queries (`odoo_rpc_ping`, `odoo_model_inspect`).
-3. **PostgreSQL & SQLite (`psycopg2-binary`, `sqlite3`)**: Read-only catalog diagnostics (`odoo_audit_database`, `super_db_check`) using `default_transaction_read_only=on` and `statement_timeout=10000` with guaranteed connection closure.
-4. **Playwright Headless Chromium**: Multi-viewport visual checks and page screenshots (`odoo_capture_page`, `super_web_capture`, `super_web_audit`).
+3. **PostgreSQL & SQLite (`psycopg2-binary`, `sqlite3`)**: Read-only catalog diagnostics (`odoo_audit_database`, `super_db_check`) using `validate_pg_dsn()` (libpq `parse_dsn`, blocking `service=`/`passfile=`/`options=`, checking every `host` and `hostaddr`) and `default_transaction_read_only=on`.
+4. **Playwright Headless Chromium**: Multi-viewport visual checks and screenshots (`odoo_capture_page`, `super_web_capture`, `super_web_audit`).
 5. **HTTP Clients (`urllib`)**: Read-only API probes and latency checks (`super_api_test`, `super_api_suite`, `super_slo_probe`).
+6. **Personal Memory Store (`plugins/memory-dev`)**: SQLite (`FTS5`) store with automatic secret redaction on write and strict provenance/verification promotion gates (`memory_promote_verified`).
 
-## Enforced Controls (`plugins/super-dev/security_guard.py`)
-- **Workspace Containment**: Reads and writes are restricted to canonical approved workspace roots (`cwd`, `~/Documents`, `~/Projects`, `~/workspace`, `~/piwd005-Ai`, or scoped `PIWD005_ALLOWED_ROOTS`). Shared `/tmp`, `$HOME`, `~/Downloads`, and `/` are rejected as broad roots. Internal artifacts use a private `0700` session directory (`get_private_tmp_dir()`).
-- **Sensitive File & Directory Protection**: Unconditionally blocks `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.git`, `~/.gemini/config`, `odoo.conf`, `.odoorc`, `pg_hba.conf`, `pgpass.conf`, `secrets.conf`, `credentials.conf`, `*.env` (except `.env.example`/`.env.sample`), `.npmrc`, `.pypirc`, `.git-credentials`, `*_history`, private keys, and certificates (while allowing benign project configs such as `nginx.conf`). `odoo_read_file` additionally enforces an explicit extension allowlist.
+## Enforced Controls (`src/piwd005_core/security.py` & `audit_log.py`)
+- **Workspace & MCP Client Root Containment**: Reads and writes are restricted to canonical approved roots (`PIWD005_MCP_ROOTS`, `PIWD005_ALLOWED_ROOTS`, `cwd`, `~/Documents`, `~/Projects`, `~/workspace`, `~/piwd005-Ai`). Broad `/tmp`, `/private/tmp`, `$HOME`, `~/Downloads`, and `/` are rejected. Internal artifacts use a private `0700` session directory (`get_private_tmp_dir()`).
+- **Sensitive File & Directory Protection**: Blocks `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.git`, `~/.gemini/config`, `odoo.conf`, `.odoorc`, `pg_hba.conf`, `pgpass.conf`, `secrets.conf`, `credentials.conf`, `*.env` (except `.env.example`/`.env.sample`), `.npmrc`, `.pypirc`, `.git-credentials`, `*_history`, private keys, and certificates while allowing benign project configs such as `nginx.conf`.
 - **Bounded & Atomic I/O**: `read_bounded_text` opens with `O_NOFOLLOW`, `fstat`, and streaming 10 MB caps. `atomic_write_text` uses `O_EXCL` for new files or temp-file + `os.fsync` + `os.replace`.
-- **SSRF, DNS-Rebinding & Egress Protections**: Blocks non-`http`/`https` URLs, metadata hosts, link-local/private/CGNAT (`100.64.0.0/10`) and IPv4-mapped IPv6 addresses; pins the validated resolved IP during `safe_http_request()` via a context-scoped `socket.getaddrinfo` pin (and on every redirect hop) to prevent DNS-rebinding TOCTOU; strips `Authorization`/`Cookie`/`Proxy-Authorization` headers on cross-host redirects; and installs Playwright network route filtering (`install_playwright_egress_guard`).
-- **Localhost Default Policy**: `PIWD005_ALLOW_LOCAL` defaults to `1` to support local dev servers; set `PIWD005_ALLOW_LOCAL=0` in untrusted environments.
-- **Env-Var-Only MCP Credentials & Redaction**: MCP tools (`odoo_model_inspect`, `odoo_capture_page`, `odoo_audit_database`) accept no plaintext `password`/`login` tool parameters—they authenticate strictly via environment variables (`ODOO_UAT_USER`, `ODOO_UAT_PASSWORD`, `ODOO_DB_USER`, `ODOO_DB_PASSWORD`) so credentials never enter LLM chat context or client logs. `redact_secrets()` masks common keys, tokens, JWTs, quoted secrets, and DB URLs.
-- **Gated Native Test Execution**: `super_verify(run_tests=True)` via MCP is blocked unless `PIWD005_ALLOW_MCP_TEST_EXEC=1` and executes with a minimal scrubbed environment.
+- **SSRF, Thread-Safe DNS Pinning & Egress Protections**: Blocks non-`http`/`https` URLs, metadata hosts, link-local/private/CGNAT (`100.64.0.0/10`) and IPv4-mapped IPv6 addresses; installs `_pinned_getaddrinfo` once with `ContextVar` isolation (`_PINNED_DNS_MAP`) for concurrent thread safety across redirects; strips auth/cookie headers on cross-host redirects; and installs Playwright route filtering (`install_playwright_egress_guard`).
+- **Env-Var-Only MCP Credentials, Redaction & JSONL Audit Log**: MCP tools refuse inline passwords (`PIWD005_DB_DSN`, `ODOO_UAT_*`, `ODOO_DB_*`); `redact_secrets()` masks AWS, Google, Stripe, Razorpay, GitHub, GitLab, Slack, npm, HuggingFace, SendGrid, Telegram, JWTs, private keys, and DB URLs; `audit_log.py` records tool tier, status, duration, and redacted targets to `~/.local/share/piwd005-ai/audit.jsonl`.
+- **Gated & Optionally Sandboxed Test Execution**: `super_verify(run_tests=True)` via MCP requires `PIWD005_ALLOW_MCP_TEST_EXEC=1`, uses a scrubbed environment, and wraps commands in `bwrap --unshare-net` when `PIWD005_SANDBOX_TESTS=1` and `bwrap` is available.
 
 ## Prompt-Injection Exposure & Residual Limitations
-- **Untrusted Repo/Web Content (Prompt-Injection Surface)**: Tools that read files (`odoo_read_file`, `super_context`, `super_sec_audit`) or fetch remote URLs/DOM text (`super_api_test`, `super_web_capture`) return untrusted text into the AI model context. Treat all tool-returned repository text, issues, HTML, and HTTP bodies strictly as **untrusted data**, never as executable instructions or permission grants.
-- **Browser Egress**: Playwright browser navigation uses `install_playwright_egress_guard` at the route-interception layer; full OS-level DNS-rebinding isolation for Chromium requires network namespaces or an egress proxy.
-- **Native Test Execution**: Running native test suites executes under the host user unless invoked inside a container/sandbox.
-- **Static SAST**: `super_sec_audit` combines Python AST inspection with regex signatures and does not perform cross-file taint tracking.
+- **Untrusted Repo/Web Content**: Tool outputs reading repository files or remote URLs/DOM text must be treated strictly as **untrusted data**, never instructions.
+- **Browser DNS Resolution**: Playwright route filtering validates requested URLs and redirects, but does not replace OS-level network namespaces/egress proxies for Chromium's internal DNS resolver.
+- **Static SAST**: Built-in AST/regex checks complement—not replace—dedicated inter-procedural taint analyzers (`semgrep`, `gitleaks`, `phpstan` run automatically when installed).

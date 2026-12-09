@@ -1,6 +1,6 @@
 {
   "name": "memory_list",
-  "description": "List recent stored memories filtered optionally by scope or kind.",
+  "description": "List recent memories filtered optionally by scope, kind, and lifecycle.",
   "parameters": {
     "properties": {
       "scope": {
@@ -12,6 +12,11 @@
         "default": "",
         "title": "Kind",
         "type": "string"
+      },
+      "include_inactive": {
+        "default": false,
+        "title": "Include Inactive",
+        "type": "boolean"
       },
       "limit": {
         "default": 20,

@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "piwd005-ai"
-version = "0.2.0"
-description = "Polyglot AI coding toolkit, rules, skills, and MCP/CLI verification suite (with optional Odoo ERP pack)"
+version = "0.3.0"
+description = "Piwd005-Ai — Universal Personal Engineering Intelligence (provider-independent core, codebase intelligence, provenance memory, AppSec, and optional domain packs)"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
 dependencies = [
     "mcp>=2.3.0,<3.0.0",
@@ -59,8 +60,11 @@ dev = [
 Repository = "https://github.com/piwd005/piwd005-Ai"
 
 [tool.setuptools]
-packages = []
+package-dir = {"" = "src"}
 script-files = ["bin/odoo-dev", "bin/super-dev"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.ruff]
 line-length = 140

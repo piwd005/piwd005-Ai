@@ -97,6 +97,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
         rm -f "$SKILL_MANIFEST"
     fi
     for pdir in \
+        "$HOME/.local/share/piwd005-ai/src" \
         "$HOME/.local/share/piwd005-ai/plugins" \
         "$HOME/.gemini/config/plugins/odoo-dev" \
         "$HOME/.gemini/config/plugins/super-dev" \
@@ -277,9 +278,13 @@ else
     echo "[DRY-RUN] Would back up, safely prune removed managed skills, and sync $skill_count skills to ~/.gemini, ~/.agents, and ~/.claude"
 fi
 
-# 6. Copy Plugins (canonical XDG ~/.local/share/piwd005-ai/plugins + Antigravity mirror)
-echo "🔌 Step 5: Installing Plugins & MCP Servers..."
+# 6. Copy Core Package & Plugins (canonical XDG ~/.local/share/piwd005-ai/ + Antigravity mirror)
+echo "🔌 Step 5: Installing piwd005_core, Plugins & MCP Servers..."
+SRC_HOME="$HOME/.local/share/piwd005-ai/src"
 if [ "$DRY_RUN" -eq 0 ]; then
+    mkdir -p "$SRC_HOME/piwd005_core"
+    backup_if_exists "$SRC_HOME/piwd005_core"
+    cp -r "$SCRIPT_DIR/src/piwd005_core/"* "$SRC_HOME/piwd005_core/"
     for plg in super-dev memory-dev; do
         backup_if_exists "$PLUGIN_HOME/$plg"
         cp -r "$SCRIPT_DIR/plugins/$plg/"* "$PLUGIN_HOME/$plg/"
@@ -296,9 +301,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
         cp -r "$SCRIPT_DIR/plugins/odoo-dev/"* "$HOME/.gemini/config/plugins/odoo-dev/"
         chmod +x "$HOME/.gemini/config/plugins/odoo-dev/mcp_server.py"
     fi
-    echo "✓ Plugins installed under ~/.local/share/piwd005-ai/plugins/ (and mirrored to ~/.gemini/config/plugins/)."
+    echo "✓ Core package & plugins installed under ~/.local/share/piwd005-ai/ (and mirrored to ~/.gemini/config/plugins/)."
 else
-    echo "[DRY-RUN] Would back up and copy plugins (super-dev, memory-dev, plus odoo-dev for odoo/all pack)"
+    echo "[DRY-RUN] Would back up and copy piwd005_core and plugins (super-dev, memory-dev, plus odoo-dev for odoo/all pack)"
 fi
 
 # 7. Configure Global MCP Servers atomically
@@ -397,10 +402,10 @@ async def dump_schemas():
     targets = [
         (os.path.expanduser('~/.local/share/piwd005-ai/plugins/super-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/super-dev'),
-        ], 18),
+        ], 20),
         (os.path.expanduser('~/.local/share/piwd005-ai/plugins/memory-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/memory-dev'),
-        ], 5),
+        ], 6),
     ]
     if pack in ('odoo', 'all'):
         targets.insert(0, (os.path.expanduser('~/.local/share/piwd005-ai/plugins/odoo-dev/mcp_server.py'), [
