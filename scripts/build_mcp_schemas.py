@@ -22,6 +22,7 @@ async def collect_schemas(root: Path = ROOT) -> dict[str, str]:
     for mod_name, rel_path in (
         ("odoo_mcp_schema", "plugins/odoo-dev/mcp_server.py"),
         ("super_mcp_schema", "plugins/super-dev/mcp_server.py"),
+        ("memory_mcp_schema", "plugins/memory-dev/mcp_server.py"),
     ):
         mod = _load_module(mod_name, root / rel_path)
         tools = await mod.server.list_tools()

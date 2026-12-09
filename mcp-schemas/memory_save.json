@@ -1,0 +1,37 @@
+{
+  "name": "memory_save",
+  "description": "Save a personal preference, architecture decision, verified fix, or note (secrets are auto-redacted).",
+  "parameters": {
+    "properties": {
+      "title": {
+        "title": "Title",
+        "type": "string"
+      },
+      "content": {
+        "title": "Content",
+        "type": "string"
+      },
+      "kind": {
+        "default": "note",
+        "title": "Kind",
+        "type": "string"
+      },
+      "scope": {
+        "default": "global",
+        "title": "Scope",
+        "type": "string"
+      },
+      "tags": {
+        "default": "",
+        "title": "Tags",
+        "type": "string"
+      }
+    },
+    "required": [
+      "title",
+      "content"
+    ],
+    "title": "memory_saveArguments",
+    "type": "object"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "memory_project_brief",
+  "description": "Return global preferences plus project-specific decisions and fixes for the active workspace.",
+  "parameters": {
+    "properties": {
+      "project_path": {
+        "default": ".",
+        "title": "Project Path",
+        "type": "string"
+      },
+      "limit": {
+        "default": 10,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "title": "memory_project_briefArguments",
+    "type": "object"
+  }
+}

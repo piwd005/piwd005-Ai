@@ -160,7 +160,7 @@ class McpAndEngineTests(unittest.TestCase):
     def test_static_mcp_schemas_match_live_servers(self):
         builder = _load_mod("mcp_schema_builder", "scripts/build_mcp_schemas.py")
         schemas = asyncio.run(builder.collect_schemas(Path(REPO_ROOT)))
-        self.assertEqual(len(schemas), 33)
+        self.assertEqual(len(schemas), 39)
         schema_dir = Path(REPO_ROOT) / "mcp-schemas"
         self.assertEqual({p.name for p in schema_dir.glob("*.json")}, set(schemas.keys()))
         for fname, expected in schemas.items():
@@ -415,7 +415,164 @@ class McpAndEngineTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("33 MCP schemas", proc.stdout)
+        self.assertIn("39 MCP schemas", proc.stdout)
+
+    def test_pg_dsn_bypass_and_mcp_inline_password_block(self):
+        super_mcp = _load_mod("super_mcp_dsn", "plugins/super-dev/mcp_server.py")
+        bypass_dsns = [
+            "hostaddr=169.254.169.254 dbname=app",
+            "postgresql://localhost/app?hostaddr=10.0.0.5",
+            "host=localhost,10.0.0.8 dbname=app",
+            "postgresql://localhost/app?options=-c%20statement_timeout=0",
+            "service=prod_db",
+            "host=localhost passfile=/etc/shadow",
+        ]
+        with mock.patch("psycopg2.connect") as m_conn:
+            for dsn in bypass_dsns:
+                res = super_engine.super_db_check(dsn)
+                self.assertIn("Security Block", res, f"Expected Security Block for bypass DSN: {dsn}")
+            m_conn.assert_not_called()
+
+            # MCP server boundary must refuse inline passwords
+            mcp_pw = super_mcp.super_db_check("postgresql://odoo:TopSecret@localhost:5432/demo")
+            self.assertIn("Security Block", mcp_pw)
+            m_conn.assert_not_called()
+
+        # Valid env-var DSN works cleanly and forces read-only options
+        fake_cur = mock.MagicMock()
+        fake_cur.fetchone.return_value = (0,)
+        fake_cur.fetchall.return_value = []
+        fake_conn = mock.MagicMock()
+        fake_conn.cursor.return_value = fake_cur
+        with mock.patch("psycopg2.connect", return_value=fake_conn) as m_ok, mock.patch.dict(
+            os.environ, {"PIWD005_DB_DSN": "postgresql://odoo:pw@localhost:5432/demo"}
+        ):
+            ok_out = super_mcp.super_db_check()
+            self.assertIn("locks=0", ok_out)
+            kwargs = m_ok.call_args.kwargs
+            self.assertIn("default_transaction_read_only=on", kwargs["options"])
+
+    def test_token_redactions_extended(self):
+        tokens = [
+            "xoxb-1234567890-abcdef123456",
+            "xoxp-9988776655-zyxwvu654321",
+            "glpat-abcdef1234567890abcd",
+            "npm_AbCdEf1234567890GhIjKl",
+            "hf_AbCdEf1234567890GhIjKl",
+            "SG.abcdefghijklmnop.1234567890abcdef",
+            "rzp_live_1234567890ab",
+            "123456789:AAH1234567890abcdefghijklmnop",
+        ]
+        for tok in tokens:
+            red = security_guard.redact_secrets(f"token={tok}")
+            self.assertNotIn(tok, red, f"Token leaked: {tok}")
+
+    def test_dns_pin_thread_safety_symlink_and_ipv6_mapped(self):
+        import socket
+        import threading
+
+        results = {}
+
+        def worker(host, ip):
+            with security_guard._pin_host_resolution(host, ip):
+                res = socket.getaddrinfo(host, 443)
+                results[host] = res[0][4][0]
+
+        with mock.patch.object(
+            security_guard,
+            "_ORIG_GETADDRINFO",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0))],
+        ):
+            t1 = threading.Thread(target=worker, args=("alpha.example", "1.1.1.1"))
+            t2 = threading.Thread(target=worker, args=("beta.example", "8.8.8.8"))
+            t1.start()
+            t2.start()
+            t1.join(timeout=5)
+            t2.join(timeout=5)
+            self.assertEqual(results.get("alpha.example"), "1.1.1.1")
+            self.assertEqual(results.get("beta.example"), "8.8.8.8")
+
+        # IPv4-mapped IPv6 private/metadata checks
+        self.assertFalse(security_guard.validate_url("http://[::ffff:10.0.0.1]/")[0])
+        self.assertFalse(security_guard.validate_url("http://[::ffff:169.254.169.254]/")[0])
+        self.assertTrue(security_guard.validate_url("http://[::ffff:127.0.0.1]/")[0])
+
+        # Symlink outside workspace & MCP roots
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            outside_link = os.path.join(td, "etc_passwd")
+            os.symlink("/etc/passwd", outside_link)
+            self.assertFalse(security_guard.validate_read_path(outside_link)[0])
+
+            security_guard.set_mcp_roots(["/tmp", td])
+            roots_str = [str(r) for r in security_guard.get_allowed_roots()]
+            self.assertNotIn(os.path.realpath("/tmp"), roots_str)
+            self.assertIn(os.path.realpath(td), roots_str)
+            security_guard.set_mcp_roots([])
+
+    def test_polyglot_discover_sast_and_route(self):
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            for fn in ("go.mod", "Cargo.toml", "pom.xml", "pubspec.yaml", "Gemfile", "App.csproj", "infra.tf"):
+                with open(os.path.join(td, fn), "w", encoding="utf-8") as f:
+                    f.write('cidr_blocks = ["0.0.0.0/0"]\n' if fn.endswith(".tf") else "")
+            with open(os.path.join(td, "Main.kt"), "w", encoding="utf-8") as kf:
+                kf.write("val x = ALLOW_ALL_HOSTNAME_VERIFIER\n")
+            with open(os.path.join(td, "AndroidManifest.xml"), "w", encoding="utf-8") as mf:
+                mf.write('<application android:usesCleartextTraffic="true"/>\n')
+
+            disc = json.loads(super_engine.super_discover(td))
+            for st in ("Go", "Rust", "Java / Maven", "Flutter / Dart", "Ruby", ".NET / C#", "Terraform"):
+                self.assertIn(st, disc["stacks"])
+
+            sast = super_engine.super_sec_audit(td)
+            self.assertIn("Android Insecure TLS Validation", sast)
+            self.assertIn("Android Cleartext Traffic", sast)
+            self.assertIn("Terraform Open Network Exposure", sast)
+
+            routed = json.loads(super_engine.super_route("fix Android WebView security", td))
+            skill_names = [s["skill"] for s in routed["recommended_skills"]]
+            self.assertTrue(any("android" in s for s in skill_names))
+            self.assertFalse(any(s.startswith("odoo-") for s in skill_names))
+
+    def test_memory_dev_mcp_server(self):
+        mem_mod = _load_mod("memory_mcp_test", "plugins/memory-dev/mcp_server.py")
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            db_path = os.path.join(td, "mem.db")
+            with mock.patch.dict(os.environ, {"PIWD005_MEMORY_DB": db_path}):
+                saved = json.loads(
+                    mem_mod.memory_save(
+                        title="Use Postgres cursor pagination",
+                        content="Keyset pagination beats OFFSET for xoxb-1234567890-abcdef123456",
+                        kind="decision",
+                        scope="proj_alpha",
+                        tags="postgres pagination",
+                    )
+                )
+                self.assertEqual(saved["status"], "saved")
+                found = json.loads(mem_mod.memory_search("pagination", scope="proj_alpha"))
+                self.assertEqual(found["count"], 1)
+                self.assertNotIn("xoxb-1234567890-abcdef123456", found["results"][0]["content"])
+                self.assertIn("[REDACTED_SLACK_TOKEN]", found["results"][0]["content"])
+
+                mem_mod.memory_save("Prefer concise diffs", "Use minimal working diffs", kind="preference", scope="global")
+                brief = json.loads(mem_mod.memory_project_brief(os.path.join(td, "proj_alpha")))
+                self.assertEqual(len(brief["global_preferences"]), 1)
+                self.assertEqual(len(brief["project_memories"]), 1)
+
+                deleted = json.loads(mem_mod.memory_delete(saved["id"]))
+                self.assertEqual(deleted["status"], "deleted")
+
+    def test_golden_evals_and_attribution(self):
+        import subprocess
+        proc = subprocess.run(
+            [sys.executable, os.path.join(REPO_ROOT, "scripts", "run_evals.py"), "--strict"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("EVAL SCOREBOARD:", proc.stdout)
+        notices = (Path(REPO_ROOT) / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertIn("DietrichGebert", notices)
 
 
 if __name__ == "__main__":

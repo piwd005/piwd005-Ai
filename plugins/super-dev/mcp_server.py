@@ -111,9 +111,15 @@ def super_ops_audit(path: str = ".") -> str:
 
 
 @server.tool()
-def super_db_check(target: str) -> str:
-    """Diagnostic read-only inspection of SQLite file or PostgreSQL DSN for FK indexes and lock contention."""
-    return super_engine.super_db_check(target)
+def super_db_check(target: str = "", dsn_env: str = "PIWD005_DB_DSN") -> str:
+    """Diagnostic read-only inspection of a SQLite file or PostgreSQL DB (prefer PIWD005_DB_DSN env var over inline passwords)."""
+    return super_engine.super_db_check(target, dsn_env=dsn_env, _block_inline_secret=True)
+
+
+@server.tool()
+def super_route(task: str, target_path: str = ".", limit: int = 5) -> str:
+    """Recommend the top matching skills and MCP/CLI tools for a given task and repository."""
+    return super_engine.super_route(task, target_path=target_path, limit=limit)
 
 
 @server.tool()

@@ -1,0 +1,2 @@
+# Lightweight core pack (MCP server runtime + SQLite FTS5 memory + polyglot SAST/CLI)
+mcp>=2.3.0,<3.0.0

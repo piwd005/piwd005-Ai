@@ -99,8 +99,9 @@ def main():
     p_as.add_argument("--endpoints", default=None, help="Optional comma-separated endpoints (e.g. GET:/health,GET:/api/items)")
 
     # 12. db-check
-    p_db = subparsers.add_parser("db-check", help="Check SQLite file or PostgreSQL DSN for unindexed foreign keys and lock contention")
-    p_db.add_argument("target", help="SQLite file path or PostgreSQL DSN")
+    p_db = subparsers.add_parser("db-check", help="Check SQLite file or PostgreSQL DB for unindexed foreign keys and lock contention")
+    p_db.add_argument("target", nargs="?", default="", help="SQLite file path or PostgreSQL DSN (defaults to $PIWD005_DB_DSN)")
+    p_db.add_argument("--dsn-env", default="PIWD005_DB_DSN", help="Environment variable containing PostgreSQL DSN")
 
     # 13. context
     p_ctx = subparsers.add_parser("context", help="Zero-guesswork polyglot codebase map (git state, stacks, entrypoints, env keys)")
@@ -132,7 +133,13 @@ def main():
     p_sp.add_argument("--requests", type=int, default=10, help="Number of requests (default: 10)")
     p_sp.add_argument("--p95-budget", type=int, default=500, help="p95 latency budget in ms (default: 500)")
 
-    # 19. odoo (Delegates to bin/odoo-dev)
+    # 19. route
+    p_rt = subparsers.add_parser("route", help="Recommend top matching skills and MCP/CLI tools for a task and project")
+    p_rt.add_argument("task", help="Task description (e.g. 'add FastAPI auth endpoint with Postgres')")
+    p_rt.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+    p_rt.add_argument("--limit", type=int, default=5, help="Maximum skills to recommend (default: 5)")
+
+    # 20. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
@@ -176,7 +183,7 @@ def main():
         if "VERDICT: FAIL" in out:
             sys.exit(1)
     elif args.command == "db-check":
-        print(super_engine.super_db_check(args.target))
+        print(super_engine.super_db_check(args.target, dsn_env=args.dsn_env))
     elif args.command == "context":
         print(super_engine.super_context(os.path.abspath(args.path)))
     elif args.command == "ops-audit":
@@ -198,6 +205,8 @@ def main():
         print(out)
         if '"VERDICT": "FAIL"' in out:
             sys.exit(1)
+    elif args.command == "route":
+        print(super_engine.super_route(args.task, os.path.abspath(args.path), limit=args.limit))
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):

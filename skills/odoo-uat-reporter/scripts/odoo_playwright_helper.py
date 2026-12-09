@@ -1,7 +1,6 @@
 """Reusable Playwright UAT helpers for Odoo 18/19/20 (zero module hardcoding)."""
 
 import json
-import os
 from pathlib import Path
 
 

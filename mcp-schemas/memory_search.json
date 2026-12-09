@@ -1,0 +1,32 @@
+{
+  "name": "memory_search",
+  "description": "Search stored personal memories, decisions, preferences, and past bug fixes.",
+  "parameters": {
+    "properties": {
+      "query": {
+        "title": "Query",
+        "type": "string"
+      },
+      "scope": {
+        "default": "",
+        "title": "Scope",
+        "type": "string"
+      },
+      "kind": {
+        "default": "",
+        "title": "Kind",
+        "type": "string"
+      },
+      "limit": {
+        "default": 10,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "title": "memory_searchArguments",
+    "type": "object"
+  }
+}

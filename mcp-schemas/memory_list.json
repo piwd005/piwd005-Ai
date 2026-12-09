@@ -1,0 +1,25 @@
+{
+  "name": "memory_list",
+  "description": "List recent stored memories filtered optionally by scope or kind.",
+  "parameters": {
+    "properties": {
+      "scope": {
+        "default": "",
+        "title": "Scope",
+        "type": "string"
+      },
+      "kind": {
+        "default": "",
+        "title": "Kind",
+        "type": "string"
+      },
+      "limit": {
+        "default": 20,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "title": "memory_listArguments",
+    "type": "object"
+  }
+}

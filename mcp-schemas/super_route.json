@@ -1,0 +1,27 @@
+{
+  "name": "super_route",
+  "description": "Recommend the top matching skills and MCP/CLI tools for a given task and repository.",
+  "parameters": {
+    "properties": {
+      "task": {
+        "title": "Task",
+        "type": "string"
+      },
+      "target_path": {
+        "default": ".",
+        "title": "Target Path",
+        "type": "string"
+      },
+      "limit": {
+        "default": 5,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "task"
+    ],
+    "title": "super_routeArguments",
+    "type": "object"
+  }
+}

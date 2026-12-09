@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "piwd005-ai"
+version = "0.2.0"
+description = "Polyglot AI coding toolkit, rules, skills, and MCP/CLI verification suite (with optional Odoo ERP pack)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2.3.0,<3.0.0",
+]
+
+[project.optional-dependencies]
+memory = []
+web = [
+    "playwright>=1.40.0,<2.0.0",
+    "Pillow>=13.0.0,<14.0.0",
+    "python-docx>=1.1.0,<2.0.0",
+    "pypdf>=4.0.0,<8.0.0",
+]
+db = [
+    "psycopg2-binary>=2.9.0,<3.0.0",
+]
+odoo = [
+    "pylint-odoo>=9.0.0,<11.0.0",
+    "lxml>=4.9.0,<7.0.0",
+    "odoorpc>=0.10.1,<0.12.0",
+    "pandas>=2.0.0,<4.0.0",
+    "openpyxl>=3.1.5,<4.0.0",
+    "playwright>=1.40.0,<2.0.0",
+    "Pillow>=13.0.0,<14.0.0",
+    "python-docx>=1.1.0,<2.0.0",
+    "pypdf>=4.0.0,<8.0.0",
+    "psycopg2-binary>=2.9.0,<3.0.0",
+]
+all = [
+    "pylint-odoo>=9.0.0,<11.0.0",
+    "lxml>=4.9.0,<7.0.0",
+    "odoorpc>=0.10.1,<0.12.0",
+    "pandas>=2.0.0,<4.0.0",
+    "openpyxl>=3.1.5,<4.0.0",
+    "python-docx>=1.1.0,<2.0.0",
+    "pypdf>=4.0.0,<8.0.0",
+    "Pillow>=13.0.0,<14.0.0",
+    "playwright>=1.40.0,<2.0.0",
+    "psycopg2-binary>=2.9.0,<3.0.0",
+]
+dev = [
+    "pytest>=8.0.0,<10.0.0",
+    "coverage>=7.0.0,<8.0.0",
+    "ruff>=0.8.0,<1.0.0",
+    "pip-audit>=2.7.0,<3.0.0",
+]
+
+[project.urls]
+Repository = "https://github.com/piwd005/piwd005-Ai"
+
+[tool.setuptools]
+packages = []
+script-files = ["bin/odoo-dev", "bin/super-dev"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E9", "F"]

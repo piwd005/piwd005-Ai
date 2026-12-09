@@ -1,0 +1,17 @@
+{
+  "name": "memory_delete",
+  "description": "Delete a stored memory entry by numeric ID.",
+  "parameters": {
+    "properties": {
+      "memory_id": {
+        "title": "Memory Id",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "memory_id"
+    ],
+    "title": "memory_deleteArguments",
+    "type": "object"
+  }
+}

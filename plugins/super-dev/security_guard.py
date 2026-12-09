@@ -5,13 +5,14 @@ import ipaddress
 import os
 import re
 import socket
+import shlex
 import tempfile
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Optional, Tuple
-from urllib.parse import urlparse
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, unquote, urlparse
 
 MAX_READ_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_HTTP_BYTES = 512 * 1024        # 512 KB cap for HTTP response previews/specs
@@ -33,9 +34,16 @@ SECRET_PATTERNS = [
     (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "[REDACTED_AWS_KEY]"),
     (re.compile(r"\b(AIza[0-9A-Za-z_-]{35})\b"), "[REDACTED_GOOGLE_KEY]"),
     (re.compile(r"\b((?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,})\b"), "[REDACTED_STRIPE_KEY]"),
+    (re.compile(r"\b(rzp_(?:live|test)_[0-9A-Za-z]{10,})\b"), "[REDACTED_RAZORPAY_KEY]"),
     (re.compile(r"\b(github_pat_[0-9A-Za-z_]{20,})\b"), "[REDACTED_GITHUB_PAT]"),
-    (re.compile(r"\b(sk-[A-Za-z0-9_-]{16,})\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\b(ghp_[A-Za-z0-9]{20,})\b"), "[REDACTED_GITHUB_TOKEN]"),
+    (re.compile(r"\b(glpat-[0-9A-Za-z_-]{16,})\b"), "[REDACTED_GITLAB_TOKEN]"),
+    (re.compile(r"\b(xox[baprs]-[0-9A-Za-z-]{10,})\b"), "[REDACTED_SLACK_TOKEN]"),
+    (re.compile(r"\b(npm_[0-9A-Za-z]{20,})\b"), "[REDACTED_NPM_TOKEN]"),
+    (re.compile(r"\b(hf_[0-9A-Za-z]{20,})\b"), "[REDACTED_HF_TOKEN]"),
+    (re.compile(r"\b(SG\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{16,})\b"), "[REDACTED_SENDGRID_KEY]"),
+    (re.compile(r"\b(\d{6,12}:AA[0-9A-Za-z_-]{25,})\b"), "[REDACTED_TELEGRAM_TOKEN]"),
+    (re.compile(r"\b(sk-[A-Za-z0-9_-]{16,})\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
     (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{12,}"), r"\1[REDACTED_TOKEN]"),
     (re.compile(r"(?i)((?:password|passwd|pwd|secret|api_key|apikey|access_token|refresh_token|authorization|cookie)\s*[:=]\s*)(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^'\"\s,;}{]+)"), r"\1[REDACTED]"),
@@ -107,22 +115,48 @@ def _is_overly_broad_root(candidate: Path) -> bool:
     return resolved in broad
 
 
+_MCP_CLIENT_ROOTS: List[Path] = []
+
+
+def set_mcp_roots(roots: List[str]) -> None:
+    """Register MCP client-declared workspace roots (filtered against broad system roots)."""
+    global _MCP_CLIENT_ROOTS
+    cleaned: List[Path] = []
+    for raw in roots or []:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        p_str = raw.strip()
+        if p_str.startswith("file://"):
+            p_str = unquote(urlparse(p_str).path)
+        cand = Path(os.path.expanduser(p_str))
+        if not _is_overly_broad_root(cand):
+            try:
+                rc = cand.resolve()
+                if not _is_overly_broad_root(rc) and rc not in cleaned:
+                    cleaned.append(rc)
+            except OSError:
+                pass
+    _MCP_CLIENT_ROOTS = cleaned
+
+
 def get_allowed_roots() -> list[Path]:
     """Return canonical authorized workspace roots (never broad /tmp, $HOME, or ~/Downloads)."""
     home = Path.home()
-    candidates = [
+    candidates: List[Path] = [
+        *_MCP_CLIENT_ROOTS,
         Path.cwd(),
         home / "Documents",
         home / "Projects",
         home / "workspace",
         home / "piwd005-Ai",
     ]
-    env_roots = os.environ.get("PIWD005_ALLOWED_ROOTS", "")
-    for r in env_roots.split(":"):
-        if r.strip():
-            cand = Path(os.path.expanduser(r.strip()))
-            if not _is_overly_broad_root(cand):
-                candidates.append(cand)
+    for env_name in ("PIWD005_MCP_ROOTS", "PIWD005_ALLOWED_ROOTS"):
+        env_roots = os.environ.get(env_name, "")
+        for r in env_roots.split(":"):
+            if r.strip():
+                cand = Path(os.path.expanduser(r.strip()))
+                if not _is_overly_broad_root(cand):
+                    candidates.append(cand)
     resolved = []
     for c in candidates:
         try:
@@ -383,18 +417,19 @@ def _pinned_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     return _ORIG_GETADDRINFO(host, port, family, type, proto, flags)
 
 
+if socket.getaddrinfo is not _pinned_getaddrinfo:
+    socket.getaddrinfo = _pinned_getaddrinfo
+
+
 @contextmanager
 def _pin_host_resolution(initial_host: str, initial_ip: Optional[str]):
     pin_map: Dict[str, str] = {}
     if initial_host and initial_ip:
         pin_map[initial_host.lower().rstrip(".")] = initial_ip
     token = _PINNED_DNS_MAP.set(pin_map)
-    prev = socket.getaddrinfo
-    socket.getaddrinfo = _pinned_getaddrinfo
     try:
         yield pin_map
     finally:
-        socket.getaddrinfo = prev
         _PINNED_DNS_MAP.reset(token)
 
 
@@ -402,13 +437,22 @@ def _resolve_validated_ip(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS
     """Resolve host once, reject any prohibited IP, and return the pinned IP."""
     if not host or len(host) > 255 or any(c in host for c in (" ", "/", "@", "\n", "\r", "\t")):
         return False, "Security Block: Invalid hostname.", None
-    hl = host.lower().rstrip(".")
+    hl = host.lower().rstrip(".").strip("[]")
     if hl in ("169.254.169.254", "metadata.google.internal", "metadata", "0.0.0.0") or hl.endswith(".internal"):
         if hl not in _allowed_hosts(allowlist_env):
             return False, f"Security Block: Host '{host}' is blocked (metadata/internal).", None
     if default_local and _is_local_host(hl) and os.environ.get("PIWD005_ALLOW_LOCAL", "1") != "0":
         return True, host, ("127.0.0.1" if hl in ("localhost", "127.0.0.1") else "::1")
     explicit = hl in _allowed_hosts(allowlist_env)
+    try:
+        literal_ip = ipaddress.ip_address(hl.split("%", 1)[0])
+        if not explicit:
+            reason = _is_prohibited_ip(literal_ip)
+            if reason:
+                return False, f"Security Block: {reason} ({allowlist_env}).", None
+        return True, host, str(literal_ip)
+    except ValueError:
+        pass
     try:
         infos = _ORIG_GETADDRINFO(host, None)
         first_ip: Optional[str] = None
@@ -434,6 +478,100 @@ def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", defau
     """Validate host against metadata blocklist, private IP checks, and explicit allowlists."""
     ok, msg, _ = _resolve_validated_ip(host, allowlist_env=allowlist_env, default_local=default_local)
     return ok, msg
+
+
+_BLOCKED_PG_DSN_KEYS = frozenset({
+    "service", "passfile", "pgpassfile", "sslkey", "sslcert", "sslrootcert", "sslcrl", "options"
+})
+_ALLOWED_PG_CONN_KEYS = frozenset({
+    "dbname", "user", "password", "host", "hostaddr", "port", "sslmode", "application_name"
+})
+
+
+def _parse_pg_dsn_params(target: str) -> Dict[str, str]:
+    """Parse PostgreSQL URI or libpq key=value DSN into parameters using libpq when available."""
+    raw = (target or "").strip()
+    if not raw:
+        return {}
+    try:
+        from psycopg2.extensions import parse_dsn  # type: ignore
+        return {str(k).lower(): str(v) for k, v in parse_dsn(raw).items()}
+    except Exception:
+        pass
+
+    params: Dict[str, str] = {}
+    if raw.startswith(("postgres://", "postgresql://")):
+        parsed = urlparse(raw)
+        if parsed.hostname:
+            params["host"] = parsed.hostname
+        if parsed.port is not None:
+            params["port"] = str(parsed.port)
+        if parsed.username is not None:
+            params["user"] = unquote(parsed.username)
+        if parsed.password is not None:
+            params["password"] = unquote(parsed.password)
+        db = unquote(parsed.path.lstrip("/"))
+        if db:
+            params["dbname"] = db
+        for k, vals in parse_qs(parsed.query, keep_blank_values=True).items():
+            if vals:
+                params[k.lower()] = vals[-1]
+        return params
+
+    for tok in shlex.split(raw):
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            params[k.strip().lower()] = v
+    return params
+
+
+def dsn_has_inline_password(target: str) -> bool:
+    """Return True if a PostgreSQL URI or libpq DSN carries an inline password."""
+    try:
+        params = _parse_pg_dsn_params(target)
+    except ValueError:
+        return "password=" in (target or "").lower()
+    return bool(params.get("password"))
+
+
+def validate_pg_dsn(target: str) -> Tuple[bool, str, Dict[str, object]]:
+    """Validate every PostgreSQL DSN host/hostaddr endpoint and return sanitized read-only kwargs."""
+    if not target or not isinstance(target, str) or len(target) > 2048:
+        return False, "Security Block: Invalid or empty PostgreSQL DSN.", {}
+    try:
+        params = _parse_pg_dsn_params(target)
+    except Exception as exc:
+        return False, f"Security Block: Failed to parse PostgreSQL DSN ({redact_secrets(str(exc))}).", {}
+
+    if not params:
+        return False, "Security Block: Could not determine PostgreSQL connection parameters from DSN.", {}
+
+    for key in params:
+        if key in _BLOCKED_PG_DSN_KEYS:
+            return False, f"Security Block: Unsafe PostgreSQL DSN parameter '{key}' is not permitted.", {}
+
+    endpoints: List[str] = []
+    for field_name in ("host", "hostaddr"):
+        raw_val = params.get(field_name, "")
+        if raw_val:
+            for item in raw_val.split(","):
+                ep = item.strip()
+                if ep:
+                    endpoints.append(ep)
+    if not endpoints:
+        endpoints = ["localhost"]
+
+    for ep in endpoints:
+        ok_ep, ep_msg = validate_host(ep, allowlist_env="PIWD005_DB_HOSTS", default_local=True)
+        if not ok_ep:
+            return False, ep_msg, {}
+
+    conn_kwargs: Dict[str, object] = {
+        k: v for k, v in params.items() if k in _ALLOWED_PG_CONN_KEYS and v != ""
+    }
+    conn_kwargs["connect_timeout"] = 5
+    conn_kwargs["options"] = "-c default_transaction_read_only=on -c statement_timeout=10000"
+    return True, endpoints[0], conn_kwargs
 
 
 def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:

@@ -6,12 +6,13 @@ and live Odoo RPC inspection tools for the Antigravity assistant.
 """
 
 import ast
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from lxml import etree
 from mcp.server.mcpserver import MCPServer
 
@@ -1702,10 +1703,9 @@ def odoo_doctor(host: str = "localhost", rpc_port: int = 8069) -> str:
         report.append(f"⚠ Visual Verification Engine: Playwright Chromium check failed ({str(e)}). Run: playwright install chromium")
 
     # 3. PostgreSQL Library
-    try:
-        import psycopg2
+    if importlib.util.find_spec("psycopg2") is not None:
         report.append("✓ Database Client: psycopg2-binary installed for direct PostgreSQL catalog inspection.")
-    except ImportError:
+    else:
         report.append("⚠ Database Client: psycopg2 not found. Database catalog audit will fall back to JSON-RPC.")
 
     # 4. MCP Server Registration

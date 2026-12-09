@@ -1,16 +1,19 @@
 {
   "name": "super_db_check",
-  "description": "Diagnostic read-only inspection of SQLite file or PostgreSQL DSN for FK indexes and lock contention.",
+  "description": "Diagnostic read-only inspection of a SQLite file or PostgreSQL DB (prefer PIWD005_DB_DSN env var over inline passwords).",
   "parameters": {
     "properties": {
       "target": {
+        "default": "",
         "title": "Target",
+        "type": "string"
+      },
+      "dsn_env": {
+        "default": "PIWD005_DB_DSN",
+        "title": "Dsn Env",
         "type": "string"
       }
     },
-    "required": [
-      "target"
-    ],
     "title": "super_db_checkArguments",
     "type": "object"
   }

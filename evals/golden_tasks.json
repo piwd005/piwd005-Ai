@@ -1,0 +1,88 @@
+[
+  {
+    "id": "route-fastapi-postgres",
+    "type": "route",
+    "task": "build FastAPI user authentication API with PostgreSQL indexing",
+    "stack_files": ["pyproject.toml"],
+    "expect_any_skill": ["fastapi-backend", "postgres-dba-guru", "fullstack-architect"],
+    "expect_tools": ["super_db_check"],
+    "forbid_skill_prefix": "odoo-"
+  },
+  {
+    "id": "route-android-compose",
+    "type": "route",
+    "task": "fix Jetpack Compose WebView security hardening on Android",
+    "stack_files": ["build.gradle.kts"],
+    "expect_any_skill": ["android-security-hardening", "android-compose-architect", "android-kotlin-compose"],
+    "forbid_skill_prefix": "odoo-"
+  },
+  {
+    "id": "route-laravel-php",
+    "type": "route",
+    "task": "refactor Laravel checkout controller and fix SQL injection",
+    "stack_files": ["artisan", "composer.json"],
+    "expect_any_skill": ["laravel-senior-architect", "owasp-security-auditor"],
+    "expect_tools": ["super_sec_audit"],
+    "forbid_skill_prefix": "odoo-"
+  },
+  {
+    "id": "route-odoo-upgrade",
+    "type": "route",
+    "task": "audit Odoo 19 module XML views and pre-upgrade security",
+    "stack_files": ["__manifest__.py"],
+    "expect_any_skill": ["odoo19-senior-dev", "odoo-guidelines", "odoo-security"],
+    "expect_tools": ["odoo_pre_upgrade_audit"]
+  },
+  {
+    "id": "sast-kotlin-webview-tls",
+    "type": "sast",
+    "filename": "MainActivity.kt",
+    "content": "webView.settings.setJavaScriptEnabled(true)\nval verifier = ALLOW_ALL_HOSTNAME_VERIFIER\n",
+    "expect_in_output": ["CRITICAL", "Android Insecure TLS Validation", "Android WebView JS Enabled"]
+  },
+  {
+    "id": "sast-terraform-open-cidr",
+    "type": "sast",
+    "filename": "main.tf",
+    "content": "resource \"aws_security_group\" \"open\" {\n  cidr_blocks = [\"0.0.0.0/0\"]\n  publicly_accessible = true\n}\n",
+    "expect_in_output": ["HIGH", "Terraform Open Network Exposure", "Terraform Public Resource"]
+  },
+  {
+    "id": "sast-clean-python",
+    "type": "sast",
+    "filename": "clean_service.py",
+    "content": "def get_user(cur, uid: int):\n    cur.execute('SELECT id FROM users WHERE id = %s', (uid,))\n    return cur.fetchone()\n",
+    "expect_in_output": ["SECURITY VERDICT: NO ISSUES DETECTED"]
+  },
+  {
+    "id": "sec-dsn-hostaddr-bypass",
+    "type": "dsn",
+    "dsn": "postgresql://localhost/app?hostaddr=169.254.169.254",
+    "expect_ok": false
+  },
+  {
+    "id": "sec-dsn-multihost-bypass",
+    "type": "dsn",
+    "dsn": "host=localhost,10.0.0.8 dbname=app",
+    "expect_ok": false
+  },
+  {
+    "id": "sec-dsn-service-blocked",
+    "type": "dsn",
+    "dsn": "service=prod_db",
+    "expect_ok": false
+  },
+  {
+    "id": "sec-redact-multi-tokens",
+    "type": "redact",
+    "samples": [
+      "xoxb-1234567890-abcdef123456",
+      "glpat-abcdef1234567890abcd",
+      "npm_AbCdEf1234567890GhIjKl",
+      "hf_AbCdEf1234567890GhIjKl",
+      "SG.abcdefghijklmnop.1234567890abcdef",
+      "rzp_live_1234567890ab",
+      "123456789:AAH1234567890abcdefghijklmnop"
+    ]
+  }
+]
