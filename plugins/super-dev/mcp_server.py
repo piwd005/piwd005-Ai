@@ -8,9 +8,14 @@ from mcp.server.mcpserver import MCPServer
 
 CUR_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(CUR_DIR))
-for _p in (CUR_DIR, os.path.join(REPO_ROOT, "src"), os.path.expanduser("~/.local/share/piwd005-ai/src")):
-    if os.path.isdir(_p) and _p not in sys.path:
+for _p in reversed((CUR_DIR, os.path.join(REPO_ROOT, "src"))):
+    if os.path.isdir(_p):
+        if _p in sys.path:
+            sys.path.remove(_p)
         sys.path.insert(0, _p)
+_FB_SRC = os.path.expanduser("~/.local/share/piwd005-ai/src")
+if os.path.isdir(_FB_SRC) and _FB_SRC not in sys.path:
+    sys.path.append(_FB_SRC)
 
 import security_guard  # noqa: E402
 import super_engine  # noqa: E402
@@ -50,17 +55,26 @@ def super_model_route(
     min_context: int = 16000,
     privacy_mode: str = "standard",
     preferred_provider: str = "",
+    prompt: str = "",
+    system: str = "",
+    execute: bool = False,
 ) -> str:
-    """Select a provider-independent model routing, fallback, and cost/timeout policy chain."""
+    """Select a provider-independent model routing chain or execute a prompt via configured provider adapters."""
+    if execute and privacy_mode != "local_only" and os.environ.get("PIWD005_ALLOW_MODEL_EXEC") != "1":
+        return "Safety Block: Live cloud model execution via MCP requires PIWD005_ALLOW_MODEL_EXEC=1 (or use privacy_mode='local_only' / super-dev model-route --execute in CLI)."
+    tier = "mutating" if execute else "read"
     return audit_log.audited_call(
         "super_model_route",
-        "read",
+        tier,
         super_engine.super_model_route,
         task_complexity=task_complexity,
         requires_tools=requires_tools,
         min_context=min_context,
         privacy_mode=privacy_mode,
         preferred_provider=preferred_provider,
+        prompt=prompt,
+        system=system,
+        execute=execute,
     )
 
 

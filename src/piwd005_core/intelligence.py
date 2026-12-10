@@ -179,16 +179,23 @@ def _analyze_file(rel: str, full: str) -> Dict[str, Any]:
     endpoints: List[str] = []
     models: List[str] = []
     imports: List[str] = []
+    symbols: List[str] = []
     k8s_or_cloud: List[str] = []
     security_signals: List[str] = []
 
     ok, txt = security.read_bounded_text(full, max_bytes=512 * 1024)
     if not ok:
-        return {"endpoints": [], "models": [], "imports": [], "cloud": [], "security": []}
+        return {"endpoints": [], "models": [], "imports": [], "symbols": [], "cloud": [], "security": []}
 
     if rel.endswith(".py"):
         try:
             tree = ast.parse(txt, filename=rel)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    args = [a.arg for a in node.args.args[:4]]
+                    symbols.append(f"{rel}:{node.lineno} def {node.name}({', '.join(args)})")
+                elif isinstance(node, ast.ClassDef):
+                    symbols.append(f"{rel}:{node.lineno} class {node.name}")
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     for a in node.names:
@@ -212,14 +219,23 @@ def _analyze_file(rel: str, full: str) -> Dict[str, Any]:
             endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
         for m in re.finditer(r"""from\s+['"]([^'"]+)['"]""", txt):
             imports.append(m.group(1))
+        for m in re.finditer(r"""export\s+(?:async\s+)?(?:function|class)\s+([A-Za-z0-9_]+)""", txt):
+            symbols.append(f"{rel} export {m.group(1)}")
     elif rel.endswith(".php"):
         for m in re.finditer(r"""Route::(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]""", txt):
             endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
         for m in re.finditer(r"""class\s+(\w+)\s+extends\s+Model\b""", txt):
             models.append(f"{rel}:{m.group(1)}")
+        for m in re.finditer(r"""(?:class|function)\s+([A-Za-z0-9_]+)""", txt):
+            symbols.append(f"{rel} {m.group(1)}")
     elif rel.endswith(".go"):
         for m in re.finditer(r"""\.(?:GET|POST|PUT|PATCH|DELETE|HandleFunc)\(\s*["']([^"']+)["']""", txt):
             endpoints.append(f"GO {m.group(1)} ({rel})")
+        for m in re.finditer(r"""^func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)""", txt, re.M):
+            symbols.append(f"{rel} func {m.group(1)}")
+    elif rel.endswith(".rs"):
+        for m in re.finditer(r"""^\s*(?:pub\s+)?(?:async\s+)?(?:fn|struct|enum)\s+([A-Za-z0-9_]+)""", txt, re.M):
+            symbols.append(f"{rel} {m.group(1)}")
     elif rel.endswith(".java") or rel.endswith(".kt"):
         for m in re.finditer(r"""@(Get|Post|Put|Delete|Request)Mapping\(\s*(?:value\s*=\s*)?["']([^"']+)["']""", txt):
             endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
@@ -241,13 +257,14 @@ def _analyze_file(rel: str, full: str) -> Dict[str, Any]:
         "endpoints": endpoints[:25],
         "models": models[:25],
         "imports": sorted(set(imports))[:30],
+        "symbols": symbols[:25],
         "cloud": sorted(set(k8s_or_cloud)),
         "security": security_signals,
     }
 
 
 def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
-    """Build incremental project intelligence (endpoints, models, dependency graph, infra, boundaries)."""
+    """Build incremental project intelligence (endpoints, models, symbols, dependency graph, infra, boundaries)."""
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     if not ok_t:
         return {"error": target_or_err}
@@ -267,6 +284,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
     files_indexed = 0
     endpoints: List[str] = []
     models: List[str] = []
+    symbols: List[str] = []
     dep_graph: Dict[str, List[str]] = {}
     security_boundaries: List[str] = []
     cloud_extra = set(disc.get("cloud_infra", []))
@@ -289,7 +307,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
                 files_indexed += 1
                 if len(entrypoints) < 60:
                     entrypoints.append(rel)
-                sig = f"{st.st_mtime_ns}:{st.st_size}"
+                sig = f"v2:{st.st_mtime_ns}:{st.st_size}"
                 cached = cache.get(rel)
                 if cached and cached.get("sig") == sig:
                     meta = cached["meta"]
@@ -299,6 +317,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
                 new_cache[rel] = {"sig": sig, "meta": meta}
                 endpoints.extend(meta.get("endpoints", []))
                 models.extend(meta.get("models", []))
+                symbols.extend(meta.get("symbols", []))
                 if meta.get("imports"):
                     dep_graph[rel] = meta["imports"]
                 cloud_extra.update(meta.get("cloud", []))
@@ -318,6 +337,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
         "entrypoints": entrypoints,
         "api_endpoints": endpoints[:50],
         "db_models": models[:50],
+        "symbol_index": symbols[:80],
         "dependency_graph": dict(list(dep_graph.items())[:40]),
         "security_boundaries": sorted(set(security_boundaries))[:30],
     }

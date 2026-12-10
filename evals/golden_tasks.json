@@ -112,5 +112,19 @@
       "rzp_live_1234567890ab",
       "123456789:AAH1234567890abcdefghijklmnop"
     ]
+  },
+  {
+    "id": "sast-tainted-sqli-indirection",
+    "type": "sast",
+    "filename": "tainted_repo.py",
+    "content": "def find_user(request, cur):\n    uid = request.args.get('id')\n    sql = f'SELECT * FROM users WHERE id = {uid}'\n    cur.execute(sql)\n",
+    "expect_in_output": ["Tainted SQL Injection", "CRITICAL"]
+  },
+  {
+    "id": "sast-ssti-template-injection",
+    "type": "sast",
+    "filename": "views.py",
+    "content": "def greet(request, flask):\n    name = request.form.get('name')\n    return flask.render_template_string(name)\n",
+    "expect_in_output": ["Template Injection (SSTI)", "CRITICAL"]
   }
 ]

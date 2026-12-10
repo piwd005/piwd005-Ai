@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "piwd005-ai"
-version = "0.3.0"
+version = "0.4.0"
 description = "Piwd005-Ai — Universal Personal Engineering Intelligence (provider-independent core, codebase intelligence, provenance memory, AppSec, and optional domain packs)"
 readme = "README.md"
 license = "MIT"

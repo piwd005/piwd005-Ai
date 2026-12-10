@@ -1,6 +1,6 @@
 {
   "name": "odoo_doctor",
-  "description": "Run an automated self-diagnostic check on the developer workstation and Odoo environment.\n\nVerifies Python 3 runtime, Playwright Chromium headless browser, PostgreSQL client library,\nMCP server configuration, global skills directory, and live JSON-RPC connection to Odoo.\n\nReturns:\n    Structured diagnostic scoreboard with PASS/FAIL status and remediation hints.",
+  "description": "Run an automated self-diagnostic check on the developer workstation and Odoo environment.",
   "parameters": {
     "properties": {
       "host": {

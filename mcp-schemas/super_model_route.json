@@ -1,6 +1,6 @@
 {
   "name": "super_model_route",
-  "description": "Select a provider-independent model routing, fallback, and cost/timeout policy chain.",
+  "description": "Select a provider-independent model routing chain or execute a prompt via configured provider adapters.",
   "parameters": {
     "properties": {
       "task_complexity": {
@@ -27,6 +27,21 @@
         "default": "",
         "title": "Preferred Provider",
         "type": "string"
+      },
+      "prompt": {
+        "default": "",
+        "title": "Prompt",
+        "type": "string"
+      },
+      "system": {
+        "default": "",
+        "title": "System",
+        "type": "string"
+      },
+      "execute": {
+        "default": false,
+        "title": "Execute",
+        "type": "boolean"
       }
     },
     "title": "super_model_routeArguments",

@@ -200,7 +200,82 @@ class CorePlatformTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("MUTATION PROBE SCORE:", proc.stdout)
+        self.assertIn("MUTATION PROBE SCORE: 6/6", proc.stdout)
+
+    def test_live_provider_invocation_failover_and_mcp_gate(self):
+        orch = providers.ProviderOrchestrator()
+        dry = orch.invoke_model("Explain idempotency", task_complexity="fast", dry_run=True)
+        self.assertEqual(dry["status"], "dry_run")
+        self.assertTrue(dry["candidates"])
+
+        # Failover test: first configured provider returns 500, second (gemini) succeeds
+        fake_env = {"OPENAI_API_KEY": "unit-" + "openai-val", "GEMINI_API_KEY": "unit-" + "gemini-val"}
+        call_urls = []
+
+        def _fake_http(url, method="GET", headers=None, data=None, timeout=15, allow_mutating=False):
+            call_urls.append(url)
+            if "openai.com" in url:
+                return (500, {}, '{"error": "overloaded"}')
+            if "generativelanguage.googleapis.com" in url:
+                return (200, {}, json.dumps({
+                    "candidates": [{"content": {"parts": [{"text": "Use an Idempotency-Key header."}]}}],
+                    "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 8},
+                }))
+            return (404, {}, "{}")
+
+        with mock.patch.dict(os.environ, fake_env, clear=False):
+            with mock.patch.object(security, "safe_http_request", side_effect=_fake_http):
+                res = orch.invoke_model("Explain idempotency", task_complexity="fast", preferred_provider="openai")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["provider"], "gemini")
+        self.assertIn("Idempotency-Key", res["content"])
+        self.assertGreaterEqual(len(call_urls), 2)
+
+        # MCP super_model_route blocks remote billed invoke unless PIWD005_ALLOW_MODEL_EXEC=1
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("test_super_mcp", str(REPO_ROOT / "plugins" / "super-dev" / "mcp_server.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        blocked = mod.super_model_route(prompt="Hello", execute=True, privacy_mode="standard")
+        self.assertIn("Safety Block", blocked)
+
+    def test_chromium_dns_pinning_env_scrubbing_taint_sast_and_symbols(self):
+        import socket
+        with mock.patch.object(
+            security,
+            "_ORIG_GETADDRINFO",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0))],
+        ):
+            args = security.build_chromium_egress_args("https://example.com/app")
+        self.assertIn("--disable-quic", args)
+        self.assertTrue(any("--host-resolver-rules=MAP example.com 93.184.216.34,MAP * ~NOTFOUND" == a for a in args))
+
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-secret", "PGPASSWORD": "dbpw", "PATH": os.environ.get("PATH", "")}):
+            scrubbed = security.sanitized_subprocess_env()
+        self.assertNotIn("OPENAI_API_KEY", scrubbed)
+        self.assertNotIn("PGPASSWORD", scrubbed)
+        self.assertIn("PATH", scrubbed)
+
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            bad_py = Path(td) / "taint_app.py"
+            bad_py.write_text(
+                "def handler(request, cur, flask):\n"
+                "    uid = request.args.get('id')\n"
+                "    q = f'SELECT * FROM users WHERE id = {uid}'\n"
+                "    cur.execute(q)\n"
+                "    tpl = request.form['name']\n"
+                "    return flask.render_template_string(tpl)\n\n"
+                "class AuditTarget:\n"
+                "    pass\n",
+                encoding="utf-8",
+            )
+            audit_out = sast.run_sec_audit(str(bad_py))
+            self.assertIn("Tainted SQL Injection", audit_out)
+            self.assertIn("Template Injection (SSTI)", audit_out)
+
+            intel = intelligence.analyze_project_intelligence(td)
+            self.assertTrue(any("def handler(request, cur, flask)" in s for s in intel["symbol_index"]))
+            self.assertTrue(any("class AuditTarget" in s for s in intel["symbol_index"]))
 
 
 if __name__ == "__main__":

@@ -41,27 +41,28 @@ pip install -e ".[web,db]"
 ## 🏗 Modular Architecture
 
 ### 1. Core Engine (`src/piwd005_core/`)
-- **`security.py` & `audit_log.py`**: Canonical workspace & MCP root containment, libpq `parse_dsn` validation, thread-safe `ContextVar` DNS pinning, SSRF/redirect guards, 15+ token redaction patterns, approval gates, and redacted `~/.local/share/piwd005-ai/audit.jsonl` execution logging.
-- **`providers.py`**: Provider-independent model orchestrator (`anthropic`, `openai`, `gemini`, `ollama`, `openrouter`), capability/cost/context/privacy routing (`local_only` mode), retry/backoff policies, and latency/cost telemetry.
-- **`intelligence.py`**: Incremental project indexer discovering languages/frameworks, API endpoints, DB models, import dependency graphs, infra configs, and security boundaries.
+- **`security.py` & `audit_log.py`**: Canonical workspace & MCP root containment, libpq `parse_dsn` validation, thread-safe `ContextVar` DNS pinning, Chromium network-stack `--host-resolver-rules` + `--disable-quic` egress pinning, `sanitized_subprocess_env()` credential scrubbing, 15+ token redaction patterns, and redacted `~/.local/share/piwd005-ai/audit.jsonl` telemetry.
+- **`providers.py`**: Provider-independent orchestrator & live HTTPS adapters (`anthropic`, `openai`, `gemini`, `ollama`, `openrouter`) with capability/cost/context routing, `local_only` privacy mode, exponential-backoff retries, ordered fallback (`invoke_model`), and latency/cost telemetry.
+- **`intelligence.py`**: Incremental `(mtime_ns, size)` indexer discovering languages/frameworks, AST/signature symbol maps (`symbol_index` with `file:line`), API endpoints, DB models, dependency graphs, infra configs, and security boundaries.
 - **`memory.py`**: Structured SQLite (`FTS5` + `LIKE` fallback) knowledge store tracking `provenance`, `confidence`, `lifecycle`, and strict `verification_status` gates (`memory_promote_verified` blocks promoting unverified guesses without test evidence).
-- **`sast.py` & `router.py`**: Polyglot AST/pattern SAST scanner + domain-pack task/skill/model router.
+- **`sast.py` & `router.py`**: Polyglot AST + intra-procedural Python taint analyzer (SQLi variable indirection, SSTI, `torch.load`, Go/C/Dart/Kotlin/PHP/JS/K8s/Terraform) + domain-pack skill/tool/model router.
+- **`verifier.py`, `web_qa.py`, `api_probe.py`, & `design.py`**: Modular verification, secret-scrubbed test execution, multi-viewport Playwright QA, SSRF-safe SLO probing, C4 blueprints, PHP/test scaffolding, and `.docx` audit report builders.
 
 ### 2. Zero-Truncation Directives (`AGENTS.md`, `GEMINI.md` & `docs/PRINCIPAL_ENGINEERING_LAWS.md`)
 - **`AGENTS.md` (~8 KB) & `GEMINI.md` (~5 KB)**: Compact core directives (`<= 22 KB` enforced by tests) with Odoo rules scoped strictly to Odoo repos (`__manifest__.py` / `odoo-bin`).
 - **`docs/PRINCIPAL_ENGINEERING_LAWS.md`**: Deep reference loaded on demand.
 
 ### 3. Universal Engineering CLI & MCP Server (`bin/super-dev` & `plugins/super-dev/`)
-20 MCP tools and CLI subcommands for any codebase:
+20 MCP tools and CLI subcommands for any codebase backed by slim facades delegating to `src/piwd005_core/`:
 ```bash
 super-dev doctor                                  # Host runtime & tool readiness check
-super-dev intelligence /path/to/project           # Incremental endpoints, DB models, dep graph, boundaries
+super-dev intelligence /path/to/project           # Incremental endpoints, DB models, AST symbols, dep graph, boundaries
 super-dev route "add FastAPI JWT auth" /path/repo # Recommend top skills, tools, and model tier
-super-dev model-route --complexity reasoning --privacy standard
-super-dev context /path/to/project                # Git state, stacks, entrypoints, env keys
+super-dev model-route --complexity reasoning --privacy standard [--prompt "..." --execute]
+super-dev context /path/to/project                # Enriched repo map: symbols, git state, endpoints, verified memories
 super-dev discover /path/to/project               # Language, DB, and infra detection
-super-dev verify /path/to/project --run-tests     # SAST + syntax + ruff/gitleaks/semgrep + optional bwrap tests
-super-dev sec /path/to/project                    # Polyglot AST + pattern SAST scan
+super-dev verify /path/to/project --run-tests     # SAST + syntax + ruff/gitleaks/semgrep + scrubbed/bwrap tests
+super-dev sec /path/to/project                    # Polyglot AST, taint & pattern SAST scan
 super-dev web-audit http://localhost:3000 --out Web_QA.docx
 super-dev git-audit /path/to/repo                 # Pre-review diff & secret scan
 super-dev diff-risk /path/to/repo                 # Blast-radius risk scoring
@@ -77,8 +78,8 @@ super-dev blueprint OrderService --type fullstack --stack "FastAPI + React + Pos
 ### 4. Personal Engineering Memory MCP Server (`plugins/memory-dev/`)
 6 SQLite FTS5 tools (`memory_save`, `memory_promote_verified`, `memory_search`, `memory_list`, `memory_delete`, `memory_project_brief`) with secret redaction, source provenance, and verification gates.
 
-### 5. Scoped Odoo Domain Pack (`bin/odoo-dev` & `plugins/odoo-dev/`)
-16 MCP tools (env-var-only auth: `ODOO_UAT_USER`, `ODOO_UAT_PASSWORD`, `ODOO_DB_USER`, `ODOO_DB_PASSWORD`) and CLI utilities for Odoo 18/19/20.
+### 5. Scoped Odoo Domain Pack (`bin/odoo-dev`, `plugins/odoo-dev/` & `odoo_engines/`)
+16 MCP tools (`static_tools.py`, `runtime_tools.py`, `generators.py`) with env-var-only auth (`ODOO_UAT_USER`, `ODOO_UAT_PASSWORD`, `ODOO_DB_USER`, `ODOO_DB_PASSWORD`) and CLI utilities for Odoo 18/19/20.
 
 ### 6. Security, Schemas, Evals & Verification
 - **Security Boundaries**: Read [`docs/SECURITY_NOTES.md`](docs/SECURITY_NOTES.md).

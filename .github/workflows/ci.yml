@@ -50,7 +50,7 @@ jobs:
       - name: Run Test Suite with Coverage Gate
         run: |
           python3 -m coverage run -m unittest discover -s tests -v
-          python3 -m coverage report --include="src/piwd005_core/*.py,plugins/*/*.py,scripts/*.py" --show-missing --fail-under=60
+          python3 -m coverage report --include="src/piwd005_core/*.py,plugins/*/*.py,plugins/*/*/*.py,scripts/*.py" --show-missing --fail-under=60
 
       - name: Verify MCP Schema Parity, Golden Evals & Security Mutation Probe
         run: |

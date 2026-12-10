@@ -144,11 +144,14 @@ def main():
     p_intel.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
 
     # 21. model-route
-    p_mr = subparsers.add_parser("model-route", help="Select provider-independent primary & fallback model chain")
+    p_mr = subparsers.add_parser("model-route", help="Select provider-independent primary & fallback model chain or execute a prompt")
     p_mr.add_argument("--complexity", choices=["fast", "balanced", "reasoning"], default="balanced")
     p_mr.add_argument("--privacy", choices=["standard", "local_only"], default="standard")
     p_mr.add_argument("--provider", default="", help="Preferred provider (anthropic, openai, gemini, ollama, openrouter)")
     p_mr.add_argument("--min-context", type=int, default=16000)
+    p_mr.add_argument("--prompt", default="", help="Optional prompt to invoke against configured provider chain")
+    p_mr.add_argument("--system", default="", help="Optional system prompt when --execute is set")
+    p_mr.add_argument("--execute", action="store_true", help="Invoke the selected configured provider with retry & fallback")
 
     # 22. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
@@ -221,7 +224,17 @@ def main():
     elif args.command == "intelligence":
         print(super_engine.super_intelligence(os.path.abspath(args.path)))
     elif args.command == "model-route":
-        print(super_engine.super_model_route(args.complexity, min_context=args.min_context, privacy_mode=args.privacy, preferred_provider=args.provider))
+        print(
+            super_engine.super_model_route(
+                args.complexity,
+                min_context=args.min_context,
+                privacy_mode=args.privacy,
+                preferred_provider=args.provider,
+                prompt=args.prompt,
+                system=args.system,
+                execute=args.execute,
+            )
+        )
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):

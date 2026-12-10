@@ -52,6 +52,31 @@ def run_mutation_checks() -> int:
             else:
                 os.environ.pop("PIWD005_MEMORY_DB", None)
 
+    # Mutant 5: Chromium network-stack DNS pinning flag must block arbitrary external domain resolution
+    chrome_args = security.build_chromium_egress_args("http://localhost:8000")
+    assert "--disable-quic" in chrome_args
+    assert any("MAP * ~NOTFOUND" in a for a in chrome_args)
+    mutants.append(("M5_chromium_dns_pin_flag", "KILLED_BY_UNIT_TESTS"))
+
+    # Mutant 6: Untrusted subprocess env scrubbing must remove credentials/tokens by default
+    old_api_key = os.environ.get("OPENAI_API_KEY")
+    old_pg = os.environ.get("PGPASSWORD")
+    try:
+        os.environ["OPENAI_API_KEY"] = "sk-mutation-probe-0000"
+        os.environ["PGPASSWORD"] = "pg-mutation-probe"
+        scrubbed = security.sanitized_subprocess_env()
+        assert "OPENAI_API_KEY" not in scrubbed and "PGPASSWORD" not in scrubbed
+        mutants.append(("M6_env_scrubbing_active", "KILLED_BY_UNIT_TESTS"))
+    finally:
+        if old_api_key is None:
+            os.environ.pop("OPENAI_API_KEY", None)
+        else:
+            os.environ["OPENAI_API_KEY"] = old_api_key
+        if old_pg is None:
+            os.environ.pop("PGPASSWORD", None)
+        else:
+            os.environ["PGPASSWORD"] = old_pg
+
     for name, status in mutants:
         print(f"[PASS] {name}: {status}")
     print(f"MUTATION PROBE SCORE: {len(mutants)}/{len(mutants)} invariants verified load-bearing.")

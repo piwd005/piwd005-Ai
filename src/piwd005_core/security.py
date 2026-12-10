@@ -677,17 +677,85 @@ def install_playwright_egress_guard(context, allowed_netloc: Optional[str] = Non
 
     def _route_handler(route):
         req_url = route.request.url
-        if req_url.startswith(("data:", "blob:", "about:")):
+        is_nav = route.request.is_navigation_request()
+        if not is_nav and req_url.startswith(("data:", "blob:", "about:")):
+            route.continue_()
+            return
+        if is_nav and req_url == "about:blank":
             route.continue_()
             return
         ok, _ = validate_url(req_url, for_credentials=False)
         if not ok:
             route.abort("blockedbyclient")
             return
-        if allowed_netloc and route.request.is_navigation_request():
+        if allowed_netloc and is_nav:
             if urlparse(req_url).netloc != allowed_netloc:
                 route.abort("blockedbyclient")
                 return
         route.continue_()
 
     context.route("**/*", _route_handler)
+
+
+def build_chromium_egress_args(target_url: str, allow_loopback_dev: bool = True) -> List[str]:
+    """Build Chromium network-stack flags pinning validated target DNS and disabling QUIC/async-DNS/WebRTC leaks."""
+    args = [
+        "--disable-quic",
+        "--dns-prefetch-disable",
+        "--disable-features=AsyncDns",
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    ]
+    parsed = urlparse(target_url or "")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        args.append("--host-resolver-rules=MAP * ~NOTFOUND")
+        return args
+    if allow_loopback_dev and _is_local_host(host):
+        rules = ["MAP localhost 127.0.0.1", "MAP 127.0.0.1 127.0.0.1"]
+        if host not in ("localhost", "127.0.0.1"):
+            ip_target = "::1" if host == "::1" else "127.0.0.1"
+            rules.append(f"MAP {host} {ip_target}")
+        rules.append("MAP * ~NOTFOUND")
+        args.append("--host-resolver-rules=" + ",".join(rules))
+        return args
+    ok_ip, _, pinned_ip = _resolve_validated_ip(host, default_local=allow_loopback_dev)
+    if ok_ip and pinned_ip:
+        args.append(f"--host-resolver-rules=MAP {host} {pinned_ip},MAP * ~NOTFOUND")
+    else:
+        args.append("--host-resolver-rules=MAP * ~NOTFOUND")
+    return args
+
+
+_SENSITIVE_ENV_TOKENS = (
+    "KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "AUTH",
+    "COOKIE",
+    "DATABASE_URL",
+    "PGPASSWORD",
+    "PGPASS",
+    "AWS_",
+    "GCP_",
+    "AZURE_",
+)
+
+
+def sanitized_subprocess_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Return process env with credentials/tokens stripped unless PIWD005_PRESERVE_TEST_ENV=1."""
+    if os.environ.get("PIWD005_PRESERVE_TEST_ENV") == "1":
+        env = dict(os.environ)
+    else:
+        env = {}
+        for k, v in os.environ.items():
+            ku = k.upper()
+            if any(tok in ku for tok in _SENSITIVE_ENV_TOKENS):
+                continue
+            env[k] = v
+    if extra:
+        env.update(extra)
+    return env
+

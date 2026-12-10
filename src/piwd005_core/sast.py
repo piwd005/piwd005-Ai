@@ -8,12 +8,102 @@ from typing import Dict, List
 from piwd005_core import security
 
 
+_TAINT_ATTR_SOURCES = frozenset({
+    "args", "form", "json", "data", "values", "GET", "POST", "query_params",
+    "headers", "cookies", "params", "body", "argv",
+})
+_SANITIZER_FUNCS = frozenset({"int", "float", "bool", "quote", "escape", "urlencode"})
+
+
 class SecurityVisitor(ast.NodeVisitor):
-    """AST visitor to detect security vulnerabilities in Python source code."""
+    """AST + intra-procedural taint visitor to detect security vulnerabilities in Python source code."""
 
     def __init__(self, filename: str):
         self.filename = filename
         self.findings: List[Dict[str, object]] = []
+        self._tainted_stack: List[Dict[str, str]] = [{}]
+
+    @property
+    def _tainted(self) -> Dict[str, str]:
+        return self._tainted_stack[-1]
+
+    def _expr_taint_reason(self, node: ast.AST) -> str:
+        if isinstance(node, ast.Name):
+            return self._tainted.get(node.id, "")
+        if isinstance(node, ast.Subscript):
+            return self._expr_taint_reason(node.value)
+        if isinstance(node, ast.Attribute):
+            if node.attr in _TAINT_ATTR_SOURCES:
+                if isinstance(node.value, ast.Name) and node.value.id in ("request", "req", "sys"):
+                    return f"{node.value.id}.{node.attr}"
+            return self._expr_taint_reason(node.value)
+        if isinstance(node, ast.JoinedStr):
+            for v in node.values:
+                if isinstance(v, ast.FormattedValue):
+                    r = self._expr_taint_reason(v.value)
+                    if r:
+                        return r
+            return "f-string interpolation"
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+            left_r = self._expr_taint_reason(node.left)
+            right_r = self._expr_taint_reason(node.right)
+            if left_r or right_r:
+                return left_r or right_r
+            if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+                up = node.left.value.upper()
+                if any(kw in up for kw in ("SELECT ", "INSERT ", "UPDATE ", "DELETE ")):
+                    return "dynamic SQL formatting"
+        if isinstance(node, ast.Call):
+            fn = node.func.id if isinstance(node.func, ast.Name) else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+            if fn in _SANITIZER_FUNCS:
+                return ""
+            if fn == "input":
+                return "input()"
+            base_r = self._expr_taint_reason(node.func)
+            if base_r:
+                return base_r
+            for a in node.args:
+                ar = self._expr_taint_reason(a)
+                if ar:
+                    return ar
+        return ""
+
+    def visit_FunctionDef(self, node: ast.FunctionDef):
+        scope: Dict[str, str] = {}
+        for arg in node.args.args + node.args.kwonlyargs:
+            if arg.arg.lower() in ("request", "req", "user_input", "payload", "raw_query", "sql_query", "user_cmd"):
+                scope[arg.arg] = f"param:{arg.arg}"
+        self._tainted_stack.append(scope)
+        self.generic_visit(node)
+        self._tainted_stack.pop()
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef):
+        scope: Dict[str, str] = {}
+        for arg in node.args.args + node.args.kwonlyargs:
+            if arg.arg.lower() in ("request", "req", "user_input", "payload", "raw_query", "sql_query", "user_cmd"):
+                scope[arg.arg] = f"param:{arg.arg}"
+        self._tainted_stack.append(scope)
+        self.generic_visit(node)
+        self._tainted_stack.pop()
+
+    def visit_Assign(self, node: ast.Assign):
+        reason = self._expr_taint_reason(node.value)
+        for tgt in node.targets:
+            if isinstance(tgt, ast.Name):
+                if reason:
+                    self._tainted[tgt.id] = reason
+                else:
+                    self._tainted.pop(tgt.id, None)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign):
+        if isinstance(node.target, ast.Name) and node.value is not None:
+            reason = self._expr_taint_reason(node.value)
+            if reason:
+                self._tainted[node.target.id] = reason
+            else:
+                self._tainted.pop(node.target.id, None)
+        self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call):
         func_name = ""
@@ -31,7 +121,18 @@ class SecurityVisitor(ast.NodeVisitor):
                 "message": f"Use of dangerous dynamic execution function '{func_name}()'. Use safe parsing (e.g. ast.literal_eval or json.loads).",
             })
 
-        # 2. Insecure deserialization
+        # 2. Server-Side Template Injection
+        if func_name == "render_template_string" and node.args:
+            taint_src = self._expr_taint_reason(node.args[0])
+            if taint_src or isinstance(node.args[0], (ast.JoinedStr, ast.BinOp)):
+                self.findings.append({
+                    "severity": "CRITICAL",
+                    "line": node.lineno,
+                    "type": "Template Injection (SSTI)",
+                    "message": "render_template_string() called with dynamic/tainted template. Use static templates with render_template().",
+                })
+
+        # 3. Insecure deserialization
         if func_name in ("loads", "load") and isinstance(getattr(node, "func", None), ast.Attribute):
             val = node.func.value
             if isinstance(val, ast.Name) and val.id == "pickle":
@@ -63,7 +164,7 @@ class SecurityVisitor(ast.NodeVisitor):
                         "message": "torch.load() without weights_only=True uses pickle and can execute arbitrary code. Pass weights_only=True or use safetensors.",
                     })
 
-        # 3. Command injection (subprocess shell mode or os.system)
+        # 4. Command injection (subprocess shell mode, os.system, or tainted flow)
         if func_name == "system" and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "os":
             self.findings.append({
                 "severity": "CRITICAL",
@@ -80,8 +181,8 @@ class SecurityVisitor(ast.NodeVisitor):
                     "message": "subprocess invoked in shell mode. Pass an argument list with shell=False.",
                 })
 
-        # 4. SQL Injection via string concatenation/f-string in cursor.execute()
-        if func_name == "execute" and node.args:
+        # 5. SQL Injection via direct formatting OR tainted variable flow in .execute()/.executemany()
+        if func_name in ("execute", "executemany") and node.args:
             arg0 = node.args[0]
             if isinstance(arg0, ast.JoinedStr):
                 self.findings.append({
@@ -96,6 +197,14 @@ class SecurityVisitor(ast.NodeVisitor):
                     "line": node.lineno,
                     "type": "SQL Injection",
                     "message": "SQL query formed using string concatenation/formatting (%) in .execute(). Use parameterized queries.",
+                })
+            elif isinstance(arg0, ast.Name) and arg0.id in self._tainted:
+                src = self._tainted[arg0.id]
+                self.findings.append({
+                    "severity": "CRITICAL",
+                    "line": node.lineno,
+                    "type": "Tainted SQL Injection",
+                    "message": f"Tainted variable '{arg0.id}' (from {src}) flows into .{func_name}(). Use parameterized SQL bindings.",
                 })
 
         self.generic_visit(node)

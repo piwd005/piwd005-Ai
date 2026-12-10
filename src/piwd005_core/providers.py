@@ -3,8 +3,11 @@
 import json
 import os
 import statistics
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
+
+from . import security
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,7 @@ class ProviderTelemetry:
 
 
 class ProviderOrchestrator:
-    """Provider-independent routing, cost/latency budgeting, retry/fallback planning."""
+    """Provider-independent routing, cost/latency budgeting, retry/fallback planning, and live invocation."""
 
     def __init__(self, profiles: Optional[List[ModelProfile]] = None):
         self.profiles = list(profiles) if profiles is not None else self._load_profiles()
@@ -60,6 +63,17 @@ class ProviderOrchestrator:
             except Exception:
                 pass
         return list(DEFAULT_PROFILES)
+
+    @staticmethod
+    def available_providers() -> Dict[str, bool]:
+        """Report which provider adapters have credentials or local daemon configuration in environment."""
+        return {
+            "anthropic": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
+            "openai": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
+            "gemini": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip()),
+            "openrouter": bool(os.environ.get("OPENROUTER_API_KEY", "").strip()),
+            "ollama": bool(os.environ.get("PIWD005_OLLAMA_HOST", "").strip() or os.environ.get("OLLAMA_HOST", "").strip()),
+        }
 
     def select_chain(
         self,
@@ -108,6 +122,7 @@ class ProviderOrchestrator:
             "primary": asdict(ordered[0]) if ordered else None,
             "fallbacks": [asdict(m) for m in ordered[1:4]],
             "eligible_count": len(ordered),
+            "configured_providers": self.available_providers(),
         }
 
     def record_invocation(
@@ -139,3 +154,195 @@ class ProviderOrchestrator:
             "median_latency_ms": round(med, 2),
             "total_cost_usd": round(stat.total_cost_usd, 6),
         }
+
+    @staticmethod
+    def _build_provider_request(provider: str, model: str, prompt: str, system: str, max_tokens: int) -> Optional[Dict[str, Any]]:
+        msgs = []
+        if system:
+            msgs.append({"role": "system", "content": system})
+        msgs.append({"role": "user", "content": prompt})
+
+        if provider == "ollama":
+            base = (os.environ.get("PIWD005_OLLAMA_HOST") or os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").rstrip("/")
+            if not base.startswith(("http://", "https://")):
+                base = "http://" + base
+            return {
+                "url": f"{base}/api/chat",
+                "headers": {"Content-Type": "application/json"},
+                "payload": {"model": model, "messages": msgs, "stream": False},
+            }
+        if provider == "openai":
+            key = os.environ.get("OPENAI_API_KEY", "").strip()
+            if not key:
+                return None
+            return {
+                "url": "https://api.openai.com/v1/chat/completions",
+                "headers": {"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+                "payload": {"model": model, "messages": msgs, "max_tokens": max_tokens},
+            }
+        if provider == "openrouter":
+            key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+            if not key:
+                return None
+            return {
+                "url": "https://openrouter.ai/api/v1/chat/completions",
+                "headers": {"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+                "payload": {"model": model, "messages": msgs, "max_tokens": max_tokens},
+            }
+        if provider == "anthropic":
+            key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+            if not key:
+                return None
+            body: Dict[str, Any] = {
+                "model": model,
+                "max_tokens": max_tokens,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if system:
+                body["system"] = system
+            return {
+                "url": "https://api.anthropic.com/v1/messages",
+                "headers": {"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"},
+                "payload": body,
+            }
+        if provider == "gemini":
+            key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+            if not key:
+                return None
+            body = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens},
+            }
+            if system:
+                body["systemInstruction"] = {"parts": [{"text": system}]}
+            return {
+                "url": f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                "headers": {"Content-Type": "application/json", "x-goog-api-key": key},
+                "payload": body,
+            }
+        return None
+
+    @staticmethod
+    def _extract_provider_text(provider: str, parsed: Dict[str, Any]) -> Dict[str, Any]:
+        if provider == "ollama":
+            text = (parsed.get("message") or {}).get("content", "")
+            return {
+                "text": text,
+                "input_tokens": int(parsed.get("prompt_eval_count", 0) or 0),
+                "output_tokens": int(parsed.get("eval_count", 0) or 0),
+            }
+        if provider in ("openai", "openrouter"):
+            choices = parsed.get("choices") or [{}]
+            msg = choices[0].get("message") or {}
+            usage = parsed.get("usage") or {}
+            return {
+                "text": msg.get("content", ""),
+                "input_tokens": int(usage.get("prompt_tokens", 0) or 0),
+                "output_tokens": int(usage.get("completion_tokens", 0) or 0),
+            }
+        if provider == "anthropic":
+            blocks = parsed.get("content") or []
+            text = "\n".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            usage = parsed.get("usage") or {}
+            return {
+                "text": text,
+                "input_tokens": int(usage.get("input_tokens", 0) or 0),
+                "output_tokens": int(usage.get("output_tokens", 0) or 0),
+            }
+        if provider == "gemini":
+            cands = parsed.get("candidates") or [{}]
+            parts = ((cands[0].get("content") or {}).get("parts")) or []
+            text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p)
+            usage = parsed.get("usageMetadata") or {}
+            return {
+                "text": text,
+                "input_tokens": int(usage.get("promptTokenCount", 0) or 0),
+                "output_tokens": int(usage.get("candidatesTokenCount", 0) or 0),
+            }
+        return {"text": "", "input_tokens": 0, "output_tokens": 0}
+
+    def invoke_model(
+        self,
+        prompt: str,
+        system: str = "",
+        task_complexity: str = "balanced",
+        privacy_mode: str = "standard",
+        preferred_provider: str = "",
+        max_tokens: int = 1024,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Execute a prompt against configured providers with automatic retry & ordered fallback."""
+        plan = self.select_chain(
+            task_complexity=task_complexity,
+            privacy_mode=privacy_mode,
+            preferred_provider=preferred_provider,
+            requires_tools=False,
+            requires_structured=False,
+        )
+        candidates = [c for c in ([plan.get("primary")] + list(plan.get("fallbacks", []))) if c]
+        if dry_run:
+            return {"status": "dry_run", "candidates": candidates, "policy": plan["policy"]}
+
+        attempts: List[Dict[str, Any]] = []
+        for cand in candidates:
+            provider = cand["provider"]
+            model = cand["model"]
+            req_spec = self._build_provider_request(provider, model, prompt, system, max_tokens=max_tokens)
+            if req_spec is None:
+                attempts.append({"provider": provider, "model": model, "status": "skipped_no_credentials"})
+                continue
+
+            timeout_s = min(int(cand.get("timeout_s", 45)), 90)
+            retries = min(int(cand.get("max_retries", 1)), 2)
+            for try_idx in range(retries + 1):
+                t0 = time.monotonic()
+                try:
+                    status_code, _, body = security.safe_http_request(
+                        req_spec["url"],
+                        method="POST",
+                        headers=req_spec["headers"],
+                        data=json.dumps(req_spec["payload"]),
+                        timeout=timeout_s,
+                        allow_mutating=True,
+                    )
+                    elapsed_ms = (time.monotonic() - t0) * 1000.0
+                    if 200 <= status_code < 300:
+                        parsed = json.loads(body)
+                        extracted = self._extract_provider_text(provider, parsed)
+                        tel = self.record_invocation(
+                            provider,
+                            model,
+                            latency_ms=elapsed_ms,
+                            input_tokens=extracted["input_tokens"],
+                            output_tokens=extracted["output_tokens"],
+                            success=True,
+                        )
+                        attempts.append({"provider": provider, "model": model, "status": "ok", "latency_ms": round(elapsed_ms, 2)})
+                        return {
+                            "status": "ok",
+                            "provider": provider,
+                            "model": model,
+                            "content": extracted["text"],
+                            "telemetry": tel,
+                            "attempts": attempts,
+                        }
+                    self.record_invocation(provider, model, latency_ms=elapsed_ms, success=False)
+                    attempts.append({"provider": provider, "model": model, "status": f"http_{status_code}"})
+                except Exception as exc:
+                    elapsed_ms = (time.monotonic() - t0) * 1000.0
+                    self.record_invocation(provider, model, latency_ms=elapsed_ms, success=False)
+                    attempts.append({
+                        "provider": provider,
+                        "model": model,
+                        "status": "error",
+                        "detail": security.redact_secrets(str(exc))[:180],
+                    })
+                if try_idx < retries:
+                    time.sleep(min(0.2 * (2 ** try_idx), 1.0))
+
+        return {
+            "status": "no_configured_provider_succeeded",
+            "configured_providers": self.available_providers(),
+            "attempts": attempts,
+        }
+
