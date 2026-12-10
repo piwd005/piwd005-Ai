@@ -105,6 +105,58 @@ def memory_delete(memory_id: int) -> str:
 
 
 @server.tool()
+def memory_supersede(
+    old_id: int,
+    title: str,
+    content: str,
+    kind: str = "",
+    tags: str = "",
+    provenance: str = "",
+    confidence: float = 0.8,
+    verified: bool = False,
+) -> str:
+    """Replace an outdated memory with a new active entry while preserving history as 'superseded'."""
+    return audit_log.audited_call(
+        "memory_supersede",
+        "mutating",
+        memory.memory_supersede,
+        old_id,
+        title,
+        content,
+        kind=kind,
+        tags=tags,
+        provenance=provenance,
+        confidence=confidence,
+        verified=verified,
+        target=str(old_id),
+    )
+
+
+@server.tool()
+def memory_record_fix(
+    title: str,
+    content: str,
+    project_path: str = ".",
+    evidence: str = "",
+    files: str = "",
+    tags: str = "",
+) -> str:
+    """Record a collision-safe project fix memory with provenance and verification check."""
+    return audit_log.audited_call(
+        "memory_record_fix",
+        "mutating",
+        memory.memory_record_fix,
+        title,
+        content,
+        project_path=project_path,
+        evidence=evidence,
+        files=files,
+        tags=tags,
+        target=project_path,
+    )
+
+
+@server.tool()
 def memory_project_brief(project_path: str = ".", limit: int = 10) -> str:
     """Return global preferences plus active project-scoped architecture/decisions/fixes."""
     return audit_log.audited_call("memory_project_brief", "read", memory.memory_project_brief, project_path, limit=limit, target=project_path)

@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import shlex
+import subprocess
 import tempfile
 import urllib.error
 import urllib.request
@@ -24,10 +25,13 @@ SENSITIVE_FILENAMES = {
     ".env", ".netrc", ".pgpass", ".git-credentials", ".npmrc", ".pypirc",
     ".odoorc", ".openerp_serverrc", "odoo.conf", "pg_hba.conf", "pgpass.conf",
     "secrets.conf", "credentials.conf",
-    "id_rsa", "id_ed25519", "id_ecdsa",
+    "secrets.yaml", "secrets.yml", "secrets.json",
+    "terraform.tfstate", "terraform.tfstate.backup",
+    "token.json", "service-account.json", "kubeconfig",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
     "shadow", "gshadow", "sudoers", "credentials.json",
 }
-SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".ovpn"}
+SENSITIVE_EXTS = {".pem", ".key", ".p12", ".pfx", ".jks", ".ovpn", ".tfstate"}
 
 SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
@@ -46,7 +50,12 @@ SECRET_PATTERNS = [
     (re.compile(r"\b(sk-[A-Za-z0-9_-]{16,})\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
     (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{12,}"), r"\1[REDACTED_TOKEN]"),
-    (re.compile(r"(?i)((?:password|passwd|pwd|secret|api_key|apikey|access_token|refresh_token|authorization|cookie)\s*[:=]\s*)(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^'\"\s,;}{]+)"), r"\1[REDACTED]"),
+    (
+        re.compile(
+            r"""(?i)((?:["']?[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|api_?key|access_?key|access_?token|refresh_?token|auth_?token|client_?secret|private_?key|authorization|cookie)["']?)\s*[:=]\s*)(?:"[^"\r\n]+"|'[^'\r\n]+'|[^'"\s,;}{]+)"""
+        ),
+        r"\1[REDACTED]",
+    ),
     (re.compile(r"((?:postgres(?:ql)?|mysql|mariadb|redis|rediss|mongodb(?:\+srv)?|amqps?)://[^:\s/]+:)([^@\s]+)(@)"), r"\1[REDACTED]\3"),
 ]
 
@@ -673,7 +682,8 @@ def safe_http_request(
 
 
 def install_playwright_egress_guard(context, allowed_netloc: Optional[str] = None) -> None:
-    """Block browser navigations, redirects, and subresource requests to unauthorized/private destinations."""
+    """Block browser navigations, redirects, and unauthorized subresource requests."""
+    allow_cdn = os.environ.get("PIWD005_BROWSER_ALLOW_CDN") == "1"
 
     def _route_handler(route):
         req_url = route.request.url
@@ -688,8 +698,12 @@ def install_playwright_egress_guard(context, allowed_netloc: Optional[str] = Non
         if not ok:
             route.abort("blockedbyclient")
             return
-        if allowed_netloc and is_nav:
-            if urlparse(req_url).netloc != allowed_netloc:
+        req_netloc = urlparse(req_url).netloc
+        if allowed_netloc:
+            if is_nav and req_netloc != allowed_netloc:
+                route.abort("blockedbyclient")
+                return
+            if not is_nav and not allow_cdn and req_netloc != allowed_netloc:
                 route.abort("blockedbyclient")
                 return
         route.continue_()
@@ -705,57 +719,84 @@ def build_chromium_egress_args(target_url: str, allow_loopback_dev: bool = True)
         "--disable-features=AsyncDns",
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
     ]
+    allow_cdn = os.environ.get("PIWD005_BROWSER_ALLOW_CDN") == "1"
     parsed = urlparse(target_url or "")
     host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
-        args.append("--host-resolver-rules=MAP * ~NOTFOUND")
+        if not allow_cdn:
+            args.append("--host-resolver-rules=MAP * ~NOTFOUND")
         return args
     if allow_loopback_dev and _is_local_host(host):
         rules = ["MAP localhost 127.0.0.1", "MAP 127.0.0.1 127.0.0.1"]
         if host not in ("localhost", "127.0.0.1"):
             ip_target = "::1" if host == "::1" else "127.0.0.1"
             rules.append(f"MAP {host} {ip_target}")
-        rules.append("MAP * ~NOTFOUND")
+        if not allow_cdn:
+            rules.append("MAP * ~NOTFOUND")
         args.append("--host-resolver-rules=" + ",".join(rules))
         return args
     ok_ip, _, pinned_ip = _resolve_validated_ip(host, default_local=allow_loopback_dev)
     if ok_ip and pinned_ip:
-        args.append(f"--host-resolver-rules=MAP {host} {pinned_ip},MAP * ~NOTFOUND")
-    else:
+        rule = f"MAP {host} {pinned_ip}"
+        if not allow_cdn:
+            rule += ",MAP * ~NOTFOUND"
+        args.append(f"--host-resolver-rules={rule}")
+    elif not allow_cdn:
         args.append("--host-resolver-rules=MAP * ~NOTFOUND")
     return args
 
 
-_SENSITIVE_ENV_TOKENS = (
-    "KEY",
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "PASSWD",
-    "CREDENTIAL",
-    "AUTH",
-    "COOKIE",
-    "DATABASE_URL",
-    "PGPASSWORD",
-    "PGPASS",
-    "AWS_",
-    "GCP_",
-    "AZURE_",
+_SENSITIVE_ENV_KEY_RE = re.compile(
+    r"(?:^|_)(?:KEY|KEYS|SECRET|SECRETS|TOKEN|TOKENS|PASSWORD|PASSWD|PWD|CREDENTIAL|CREDENTIALS|AUTH|AUTHORIZATION|COOKIE|COOKIES|PGPASS|PGPASSWORD|DATABASE_URL|REDIS_URL|MONGO_URL|MONGODB_URI|AMQP_URL|BROKER_URL|DB_URL|DB_URI|DSN|ASKPASS)(?:$|_)"
+    r"|^(?:AWS|GCP|AZURE)_"
 )
+_INLINE_CRED_URI_RE = re.compile(r"://[^:\s/]+:[^@\s]+@")
+_SAFE_GIT_IDENTITY_VARS = frozenset({
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+})
 
 
 def sanitized_subprocess_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """Return process env with credentials/tokens stripped unless PIWD005_PRESERVE_TEST_ENV=1."""
+    """Return process env with credentials/DB/Redis URLs stripped while preserving safe Git identity vars."""
     if os.environ.get("PIWD005_PRESERVE_TEST_ENV") == "1":
         env = dict(os.environ)
     else:
         env = {}
         for k, v in os.environ.items():
             ku = k.upper()
-            if any(tok in ku for tok in _SENSITIVE_ENV_TOKENS):
+            if ku in _SAFE_GIT_IDENTITY_VARS:
+                env[k] = v
+                continue
+            if _SENSITIVE_ENV_KEY_RE.search(ku) or _INLINE_CRED_URI_RE.search(v or ""):
                 continue
             env[k] = v
     if extra:
         env.update(extra)
     return env
+
+
+def safe_git_run(root: str, args: List[str], timeout: int = 15) -> subprocess.CompletedProcess:
+    """Execute read-only git inspection with repo hooks/fsmonitor/external-diff disabled and scrubbed env."""
+    cmd = [
+        "git",
+        "-C",
+        root,
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "diff.external=",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "credential.helper=",
+        *args,
+    ]
+    env = sanitized_subprocess_env({"GIT_TERMINAL_PROMPT": "0"})
+    return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
+
 

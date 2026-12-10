@@ -13,7 +13,7 @@ DRY_RUN=0
 WITH_RULES=0
 WITH_MCP_CLIENTS=0
 UNINSTALL=0
-PACK="all"
+PACK="web"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -38,11 +38,11 @@ while [ $# -gt 0 ]; do
             ;;
         -h|--help)
             echo "Usage: ./install.sh [--pack core|web|odoo|all] [--dry-run] [--with-rules] [--with-mcp-clients] [--uninstall]"
-            echo "  --pack core|web|odoo|all  Dependency pack to install (default: all)"
+            echo "  --pack core|web|odoo|all  Dependency pack to install (default: web; use odoo or all for Odoo ERP)"
             echo "  --dry-run                 Preview installation steps without modifying files"
-            echo "  --with-rules              Merge managed rules block into ~/.claude/CLAUDE.md & ~/.codex/AGENTS.md (and ~/.gemini/GEMINI.md)"
+            echo "  --with-rules              Merge managed rules block into ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, and ~/.gemini/ files"
             echo "  --with-mcp-clients        Safely merge MCP servers into ~/.claude.json & ~/.codex/config.toml"
-            echo "  --uninstall               Back up and remove piwd005-Ai managed skills, plugins, CLIs, and managed blocks"
+            echo "  --uninstall               Back up, restore pre-install rules, and remove piwd005-Ai managed components"
             exit 0
             ;;
         *)
@@ -146,6 +146,23 @@ for jpath in (os.path.expanduser("~/.gemini/config/mcp_config.json"), os.path.ex
                 f.write("\n")
             os.replace(tmp, jpath)
 PYEOF
+    PRE_BACKUP_DIR="$HOME/.local/share/piwd005-ai/pre_install_backups"
+    for rel_g in ".gemini/GEMINI.md" ".gemini/config/GEMINI.md" ".gemini/config/AGENTS.md"; do
+        target_g="$HOME/$rel_g"
+        saved_g="$PRE_BACKUP_DIR/$rel_g"
+        absent_marker="$PRE_BACKUP_DIR/${rel_g}.absent"
+        if [ -f "$saved_g" ]; then
+            backup_if_exists "$target_g"
+            mkdir -p "$(dirname "$target_g")"
+            cp -a "$saved_g" "$target_g"
+            rm -f "$saved_g"
+            echo "  ↳ Restored pre-install $target_g"
+        elif [ -f "$absent_marker" ]; then
+            backup_if_exists "$target_g"
+            rm -f "$target_g" "$absent_marker"
+            echo "  ↳ Removed installer-created $target_g"
+        fi
+    done
     echo "✓ piwd005-Ai uninstalled cleanly (backups stored under $BACKUP_ROOT if anything existed)."
     exit 0
 fi
@@ -402,10 +419,10 @@ async def dump_schemas():
     targets = [
         (os.path.expanduser('~/.local/share/piwd005-ai/plugins/super-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/super-dev'),
-        ], 20),
+        ], 21),
         (os.path.expanduser('~/.local/share/piwd005-ai/plugins/memory-dev/mcp_server.py'), [
             os.path.expanduser('~/.gemini/antigravity/mcp/memory-dev'),
-        ], 6),
+        ], 8),
     ]
     if pack in ('odoo', 'all'):
         targets.insert(0, (os.path.expanduser('~/.local/share/piwd005-ai/plugins/odoo-dev/mcp_server.py'), [
@@ -441,17 +458,17 @@ if [ "$DRY_RUN" -eq 0 ]; then
     cp "$SCRIPT_DIR/docs/PRINCIPAL_ENGINEERING_LAWS.md" "$HOME/.local/share/piwd005-ai/docs/PRINCIPAL_ENGINEERING_LAWS.md"
     cp "$SCRIPT_DIR/docs/PRINCIPAL_ENGINEERING_LAWS.md" "$HOME/.gemini/config/docs/PRINCIPAL_ENGINEERING_LAWS.md"
 
-    backup_if_exists "$HOME/.gemini/config/AGENTS.md"
-    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
-    mkdir -p "$HOME/.local/share/piwd005-ai/plugins/odoo-dev/rules" "$HOME/.gemini/config/plugins/odoo-dev/rules"
-    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.local/share/piwd005-ai/plugins/odoo-dev/rules/AGENTS.md"
-    cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
+    if [ "$PACK" = "odoo" ] || [ "$PACK" = "all" ]; then
+        mkdir -p "$HOME/.local/share/piwd005-ai/plugins/odoo-dev/rules" "$HOME/.gemini/config/plugins/odoo-dev/rules"
+        cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.local/share/piwd005-ai/plugins/odoo-dev/rules/AGENTS.md"
+        cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/plugins/odoo-dev/rules/AGENTS.md"
+    fi
 
     PIWD_PACK="$PACK" "$VENV_PY" -c "
 import json, os, sys, tempfile
 
 py_exec = sys.executable
-pack = os.environ.get('PIWD_PACK', 'all')
+pack = os.environ.get('PIWD_PACK', 'web')
 super_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/super-dev/mcp_server.py')
 mem_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/memory-dev/mcp_server.py')
 odoo_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/odoo-dev/mcp_server.py')
@@ -480,7 +497,7 @@ os.replace(tmp2, codex_mcp)
         PIWD_PACK="$PACK" "$VENV_PY" -c "
 import json, os, re, sys, tempfile
 
-pack = os.environ.get('PIWD_PACK', 'all')
+pack = os.environ.get('PIWD_PACK', 'web')
 py_exec = sys.executable
 super_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/super-dev/mcp_server.py')
 mem_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/memory-dev/mcp_server.py')
@@ -541,12 +558,29 @@ os.replace(tmp2, codex_cfg)
     fi
 
     if [ "$WITH_RULES" -eq 1 ]; then
+        PRE_BACKUP_DIR="$HOME/.local/share/piwd005-ai/pre_install_backups"
+        for rel_g in ".gemini/GEMINI.md" ".gemini/config/GEMINI.md" ".gemini/config/AGENTS.md"; do
+            target_g="$HOME/$rel_g"
+            saved_g="$PRE_BACKUP_DIR/$rel_g"
+            absent_marker="$PRE_BACKUP_DIR/${rel_g}.absent"
+            if [ ! -f "$saved_g" ] && [ ! -f "$absent_marker" ]; then
+                mkdir -p "$(dirname "$saved_g")"
+                if [ -f "$target_g" ]; then
+                    cp -a "$target_g" "$saved_g"
+                else
+                    : > "$absent_marker"
+                fi
+            fi
+        done
         backup_if_exists "$HOME/.gemini/GEMINI.md"
         backup_if_exists "$HOME/.gemini/config/GEMINI.md"
+        backup_if_exists "$HOME/.gemini/config/AGENTS.md"
         backup_if_exists "$HOME/.codex/AGENTS.md"
         backup_if_exists "$HOME/.claude/CLAUDE.md"
+        mkdir -p "$HOME/.gemini" "$HOME/.gemini/config"
         cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/GEMINI.md"
         cp "$SCRIPT_DIR/GEMINI.md" "$HOME/.gemini/config/GEMINI.md"
+        cp "$SCRIPT_DIR/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
 
         # Use managed markers in ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md so personal user rules are preserved
         PIWD_AGENTS_SRC="$SCRIPT_DIR/AGENTS.md" "$VENV_PY" -c "
@@ -571,7 +605,7 @@ for rel in ('~/.codex/AGENTS.md', '~/.claude/CLAUDE.md'):
 "
         echo "✓ Global rules synced across Antigravity (~/.gemini/), Codex (~/.codex/AGENTS.md managed block), and Claude (~/.claude/CLAUDE.md managed block)."
     else
-        echo "ℹ Skipped updating global client rules (pass --with-rules to sync ~/.gemini/, ~/.codex/, and ~/.claude/ managed blocks)."
+        echo "ℹ Skipped updating global client rules (pass --with-rules to sync ~/.gemini/, ~/.codex/, and ~/.claude/)."
     fi
 else
     echo "[DRY-RUN] Would install deep laws doc, plugin rules, client MCP templates (and global rules/MCP clients if flagged)"
@@ -587,4 +621,8 @@ else
 fi
 echo "=========================================================="
 echo "To verify:"
-echo "  super-dev doctor && odoo-dev doctor"
+if [ "$PACK" = "odoo" ] || [ "$PACK" = "all" ]; then
+    echo "  super-dev doctor && odoo-dev doctor"
+else
+    echo "  super-dev doctor"
+fi

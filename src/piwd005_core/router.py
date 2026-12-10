@@ -33,7 +33,7 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
         if w not in {"the", "and", "for", "with", "this", "that", "from", "into"}
     }
     is_odoo = ("Odoo Addon" in stacks) or any(
-        k in task_tokens for k in ("odoo", "qweb", "owl", "erp", "ir", "stock", "account")
+        k in task_low for k in ("odoo", "qweb", "ir.model", "__manifest__.py", "pylint-odoo", "odoorpc")
     )
 
     stack_tokens = set()
@@ -56,7 +56,7 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
                 desc = m_desc.group(1).strip()
             hay_tokens = set(re.findall(r"[a-z0-9]{2,}", f"{name_low} {desc.lower()}"))
 
-            if name_low.startswith("odoo-") and not is_odoo:
+            if name_low.startswith("odoo") and not is_odoo:
                 continue
 
             score = 0
@@ -80,6 +80,10 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
                 k in name_low for k in ("react", "frontend", "responsive")
             ):
                 score += 4
+            if any(k in stack_tokens for k in ("go", "rust", "java", "flutter", "net")) and any(
+                k in name_low for k in ("clean-architecture", "universal-fullstack", "universal-architect", "owasp", "postgres")
+            ):
+                score += 3
             if score > 0:
                 scored.append((score, entry, desc[:140]))
 

@@ -26,11 +26,12 @@ class ModelProfile:
 
 
 DEFAULT_PROFILES: List[ModelProfile] = [
-    ModelProfile("anthropic", "claude-haiku-4-5", "fast", 200000, 0.80, 4.00, True, True, False, 30, 2),
+    ModelProfile("anthropic", "claude-haiku-4-5", "fast", 200000, 1.00, 5.00, True, True, False, 30, 2),
     ModelProfile("anthropic", "claude-sonnet-4-6", "balanced", 200000, 3.00, 15.00, True, True, False, 60, 2),
     ModelProfile("anthropic", "claude-opus-4-6", "reasoning", 200000, 15.00, 75.00, True, True, False, 90, 2),
     ModelProfile("openai", "gpt-4o-mini", "fast", 128000, 0.15, 0.60, True, True, False, 30, 2),
-    ModelProfile("openai", "o3", "reasoning", 200000, 10.00, 40.00, True, True, False, 90, 2),
+    ModelProfile("openai", "gpt-4.1", "balanced", 1000000, 2.00, 8.00, True, True, False, 60, 2),
+    ModelProfile("openai", "o3", "reasoning", 200000, 2.00, 8.00, True, True, False, 90, 2),
     ModelProfile("gemini", "gemini-2.5-flash", "fast", 1000000, 0.15, 0.60, True, True, False, 30, 2),
     ModelProfile("gemini", "gemini-2.5-pro", "reasoning", 1000000, 1.25, 10.00, True, True, False, 90, 2),
     ModelProfile("ollama", "qwen2.5-coder:14b", "balanced", 32768, 0.0, 0.0, True, True, True, 60, 1),
@@ -85,10 +86,12 @@ class ProviderOrchestrator:
         preferred_provider: str = "",
         max_cost_per_1m_out: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Select primary + ordered fallback models respecting privacy, tools, context, and cost."""
+        """Select primary + ordered fallback models respecting configured credentials, privacy, tools, context, and cost."""
         tier = task_complexity if task_complexity in ("fast", "balanced", "reasoning") else "balanced"
         tier_rank = {"fast": 1, "balanced": 2, "reasoning": 3}
         min_rank = tier_rank[tier]
+        avail = self.available_providers()
+        any_configured = any(avail.values())
 
         eligible: List[ModelProfile] = []
         for p in self.profiles:
@@ -104,10 +107,13 @@ class ProviderOrchestrator:
                 continue
             eligible.append(p)
 
+        pref_low = preferred_provider.lower().strip()
+
         def score(p: ModelProfile) -> tuple:
+            pref = 0 if (pref_low and p.provider == pref_low) else 1
+            configured = 0 if (not any_configured or avail.get(p.provider, False)) else 1
             exact_tier = 0 if p.tier == tier else (1 if tier_rank[p.tier] >= min_rank else 3)
-            pref = 0 if (preferred_provider and p.provider == preferred_provider.lower()) else 1
-            return (exact_tier, pref, p.output_cost_per_1m, -p.context_window, p.provider, p.model)
+            return (pref, configured, exact_tier, p.output_cost_per_1m, -p.context_window, p.provider, p.model)
 
         ordered = sorted(eligible, key=score)
         return {
@@ -120,9 +126,9 @@ class ProviderOrchestrator:
                 "retry_policy": {"strategy": "exponential_backoff", "base_delay_s": 0.5, "max_delay_s": 8.0},
             },
             "primary": asdict(ordered[0]) if ordered else None,
-            "fallbacks": [asdict(m) for m in ordered[1:4]],
+            "fallbacks": [asdict(m) for m in ordered[1:5]],
             "eligible_count": len(ordered),
-            "configured_providers": self.available_providers(),
+            "configured_providers": avail,
         }
 
     def record_invocation(
@@ -284,9 +290,13 @@ class ProviderOrchestrator:
             return {"status": "dry_run", "candidates": candidates, "policy": plan["policy"]}
 
         attempts: List[Dict[str, Any]] = []
+        failed_auth_providers: set[str] = set()
         for cand in candidates:
             provider = cand["provider"]
             model = cand["model"]
+            if provider in failed_auth_providers:
+                attempts.append({"provider": provider, "model": model, "status": "skipped_auth_failed"})
+                continue
             req_spec = self._build_provider_request(provider, model, prompt, system, max_tokens=max_tokens)
             if req_spec is None:
                 attempts.append({"provider": provider, "model": model, "status": "skipped_no_credentials"})
@@ -294,6 +304,7 @@ class ProviderOrchestrator:
 
             timeout_s = min(int(cand.get("timeout_s", 45)), 90)
             retries = min(int(cand.get("max_retries", 1)), 2)
+            non_retryable_codes = (400, 401, 403, 404)
             for try_idx in range(retries + 1):
                 t0 = time.monotonic()
                 try:
@@ -327,10 +338,22 @@ class ProviderOrchestrator:
                             "attempts": attempts,
                         }
                     self.record_invocation(provider, model, latency_ms=elapsed_ms, success=False)
-                    attempts.append({"provider": provider, "model": model, "status": f"http_{status_code}"})
+                    err_tag = "auth_error" if status_code in (401, 403) else f"http_{status_code}"
+                    attempts.append({"provider": provider, "model": model, "status": err_tag, "http_status": status_code})
+                    if status_code in (401, 403):
+                        failed_auth_providers.add(provider)
+                    if status_code in non_retryable_codes:
+                        break
                 except Exception as exc:
                     elapsed_ms = (time.monotonic() - t0) * 1000.0
                     self.record_invocation(provider, model, latency_ms=elapsed_ms, success=False)
+                    http_code = getattr(exc, "code", None)
+                    if http_code in non_retryable_codes:
+                        err_tag = "auth_error" if http_code in (401, 403) else f"http_{http_code}"
+                        attempts.append({"provider": provider, "model": model, "status": err_tag, "http_status": http_code})
+                        if http_code in (401, 403):
+                            failed_auth_providers.add(provider)
+                        break
                     attempts.append({
                         "provider": provider,
                         "model": model,

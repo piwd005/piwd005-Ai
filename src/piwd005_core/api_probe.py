@@ -1,5 +1,6 @@
 """SSRF-validated API contract testing, OpenAPI suite probing, and SLO latency measurement."""
 
+from http import HTTPStatus
 import json
 import os
 import time
@@ -7,6 +8,13 @@ import urllib.error
 from typing import Dict, List, Optional
 
 from . import security
+
+
+def _http_reason(status: int) -> str:
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return "Status"
 
 
 def super_api_test(
@@ -44,13 +52,13 @@ def super_api_test(
             "⚡ UNIVERSAL API ENDPOINT TEST REPORT",
             "==================================================",
             f"Target: {eff_method} {url}",
-            f"HTTP Status: {status} OK",
+            f"HTTP Status: {status} {_http_reason(status)}",
             f"Latency: {latency_ms:.2f} ms",
             f"Payload Type: {'JSON (Valid)' if is_json else 'Raw / HTML / PlainText'}",
             "Preview:",
             preview,
             "==================================================",
-            f"✅ RESULT: {'PASSED' if status < 400 else 'FAILED'}",
+            f"{'✅' if status < 400 else '⛔'} RESULT: {'PASSED' if status < 400 else 'FAILED'}",
         ]
         return "\n".join(report)
 
@@ -63,8 +71,13 @@ def super_api_test(
         return f"API Request Failed: {security.redact_secrets(str(exc))}"
 
 
-def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutating: bool = False) -> str:
-    """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints with redirect protection and byte limits."""
+def super_api_suite(
+    base_url: str,
+    endpoints: Optional[str] = None,
+    allow_mutating: bool = False,
+    allow_4xx: bool = False,
+) -> str:
+    """Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 4xx/5xx and latency."""
     ok_base, base_msg = security.validate_url(base_url)
     if not ok_base:
         return base_msg
@@ -104,7 +117,10 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutati
             targets = [("GET", "/"), ("GET", "/health")]
 
     results = []
-    any_5xx = False
+    passed_count = 0
+    client_4xx = 0
+    not_found_404 = 0
+    any_fail = False
     for method, path_str in targets[:25]:
         url = f"{base}{path_str}"
         t0 = time.time()
@@ -117,21 +133,38 @@ def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutati
                 allow_mutating=allow_mut,
             )
             ms = int((time.time() - t0) * 1000)
-            results.append(f"[PASS] {method} {path_str} -> HTTP {status} ({ms}ms)")
+            if status >= 500 or status == 404 or (status >= 400 and not allow_4xx):
+                any_fail = True
+                if status == 404:
+                    not_found_404 += 1
+                if 400 <= status < 500:
+                    client_4xx += 1
+                results.append(f"[FAIL] {method} {path_str} -> HTTP {status} {_http_reason(status)} ({ms}ms)")
+            else:
+                passed_count += 1
+                results.append(f"[PASS] {method} {path_str} -> HTTP {status} ({ms}ms)")
         except (ValueError, PermissionError) as sec_err:
-            any_5xx = True
+            any_fail = True
             results.append(f"[FAIL] {method} {path_str} -> {sec_err}")
         except urllib.error.HTTPError as exc:
             ms = int((time.time() - t0) * 1000)
-            tag = "FAIL" if exc.code >= 500 else "INFO"
-            if exc.code >= 500:
-                any_5xx = True
+            is_bad = exc.code >= 500 or exc.code == 404 or (exc.code >= 400 and not allow_4xx)
+            if exc.code == 404:
+                not_found_404 += 1
+            if 400 <= exc.code < 500:
+                client_4xx += 1
+            if is_bad:
+                any_fail = True
+            tag = "FAIL" if is_bad else "INFO"
             results.append(f"[{tag}] {method} {path_str} -> HTTP {exc.code} ({ms}ms)")
         except Exception as exc:
-            any_5xx = True
+            any_fail = True
             results.append(f"[FAIL] {method} {path_str} -> {security.redact_secrets(str(exc))}")
 
-    return "\n".join(results + [f"VERDICT: {'FAIL' if any_5xx else 'PASS'}"])
+    if passed_count == 0:
+        any_fail = True
+    results.append(f"SUMMARY: passed={passed_count}/{len(targets[:25])} client_4xx={client_4xx} not_found_404={not_found_404}")
+    return "\n".join(results + [f"VERDICT: {'FAIL' if any_fail else 'PASS'}"])
 
 
 def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500) -> str:

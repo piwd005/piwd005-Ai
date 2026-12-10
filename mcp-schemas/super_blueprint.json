@@ -1,6 +1,6 @@
 {
   "name": "super_blueprint",
-  "description": "Generate an Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix).",
+  "description": "Generate a stack-aware Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix).",
   "parameters": {
     "properties": {
       "name": {
@@ -16,6 +16,18 @@
         "default": "FastAPI + React + PostgreSQL",
         "title": "Stack",
         "type": "string"
+      },
+      "target_path": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Target Path"
       }
     },
     "required": [

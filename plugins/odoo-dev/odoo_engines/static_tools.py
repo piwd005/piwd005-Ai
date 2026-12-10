@@ -360,8 +360,10 @@ def odoo_read_file(file_path: str, max_rows: int = 20, max_pages: int = 15) -> s
 
 def odoo_audit_file(file_path: str) -> str:
     """Perform deep static, AST, and semantic inspection of an individual Python, XML, or CSV file in an Odoo module."""
-    if not os.path.exists(file_path):
-        return f"Error: File '{file_path}' does not exist."
+    ok_path, resolved_or_err = security_guard.validate_read_path(file_path)
+    if not ok_path:
+        return resolved_or_err
+    file_path = resolved_or_err
 
     ext = os.path.splitext(file_path)[1].lower()
     report = [
@@ -373,9 +375,11 @@ def odoo_audit_file(file_path: str) -> str:
     issues = []
 
     if ext == ".py":
+        ok_py, py_text = security_guard.read_bounded_text(file_path)
+        if not ok_py:
+            return py_text
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                tree = ast.parse(f.read(), filename=file_path)
+            tree = ast.parse(py_text, filename=file_path)
         except SyntaxError as exc:
             return f"❌ Python Syntax Error on line {exc.lineno}: {exc.msg}"
 
@@ -423,8 +427,10 @@ def odoo_audit_file(file_path: str) -> str:
                         issues.append(f"Line {node.lineno}: [INDEX HAZARD] High-volume line model field '{target_col}' lacks 'index=True'! This causes PostgreSQL table lock contention.")
 
     elif ext == ".csv":
-        with open(file_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
+        ok_csv, csv_text = security_guard.read_bounded_text(file_path)
+        if not ok_csv:
+            return csv_text
+        lines = csv_text.splitlines(keepends=True)
         if not lines:
             issues.append("File is empty.")
         else:
@@ -449,9 +455,11 @@ def odoo_audit_file(file_path: str) -> str:
                     issues.append(f"Line {idx}: Illogical permission on '{row_id}' - write/create/unlink granted without read.")
 
     elif ext == ".xml":
+        ok_xml, xml_text = security_guard.read_bounded_text(file_path)
+        if not ok_xml:
+            return xml_text
         try:
-            with open(file_path, "rb") as f:
-                root = etree.fromstring(f.read())
+            root = etree.fromstring(xml_text.encode("utf-8"))
         except Exception as exc:
             return f"❌ XML Parse Error: {str(exc)}"
         for elem in root.iter():
@@ -476,13 +484,15 @@ def odoo_audit_file(file_path: str) -> str:
 
 def odoo_audit_module_folder(path: str) -> str:
     """Audit an entire Odoo addon module folder or addons directory for architectural integrity."""
-    if not os.path.exists(path):
-        return f"Error: Path '{path}' does not exist."
+    ok_path, resolved_or_err = security_guard.validate_dir_or_file(path)
+    if not ok_path:
+        return resolved_or_err
+    path = resolved_or_err
 
     modules = []
     if os.path.exists(os.path.join(path, "__manifest__.py")):
         modules.append(os.path.abspath(path))
-    else:
+    elif os.path.isdir(path):
         for entry in os.listdir(path):
             sub = os.path.join(path, entry)
             if os.path.isdir(sub) and os.path.exists(os.path.join(sub, "__manifest__.py")):
@@ -503,11 +513,14 @@ def odoo_audit_module_folder(path: str) -> str:
         mod_issues = []
         manifest_path = os.path.join(mod, "__manifest__.py")
         manifest_data = {}
-        try:
-            with open(manifest_path, "r", encoding="utf-8") as f:
-                manifest_data = ast.literal_eval(f.read())
-        except Exception as exc:
-            mod_issues.append(f"Manifest parse error: {str(exc)}")
+        ok_man, man_text = security_guard.read_bounded_text(manifest_path)
+        if not ok_man:
+            mod_issues.append(man_text)
+        else:
+            try:
+                manifest_data = ast.literal_eval(man_text)
+            except Exception as exc:
+                mod_issues.append(f"Manifest parse error: {str(exc)}")
 
         registered_data = set(manifest_data.get("data", [])) | set(manifest_data.get("demo", []))
         for folder in ("views", "security", "data", "report", "wizard"):
@@ -524,12 +537,12 @@ def odoo_audit_module_folder(path: str) -> str:
         if not os.path.exists(root_init):
             mod_issues.append("[MISSING FILE] Root __init__.py is missing!")
         else:
-            with open(root_init, "r", encoding="utf-8") as f:
-                root_init_content = f.read()
-            for sub in ("models", "controllers", "wizard", "report"):
-                if os.path.isdir(os.path.join(mod, sub)) and any(f.endswith(".py") for f in os.listdir(os.path.join(mod, sub))):
-                    if f"from . import {sub}" not in root_init_content and f"import {sub}" not in root_init_content:
-                        mod_issues.append(f"[CASCADE IMPORT] Directory '{sub}' contains Python code but is not imported in root __init__.py!")
+            ok_ri, root_init_content = security_guard.read_bounded_text(root_init)
+            if ok_ri:
+                for sub in ("models", "controllers", "wizard", "report"):
+                    if os.path.isdir(os.path.join(mod, sub)) and any(f.endswith(".py") for f in os.listdir(os.path.join(mod, sub))):
+                        if f"from . import {sub}" not in root_init_content and f"import {sub}" not in root_init_content:
+                            mod_issues.append(f"[CASCADE IMPORT] Directory '{sub}' contains Python code but is not imported in root __init__.py!")
 
         models_dir = os.path.join(mod, "models")
         if os.path.exists(models_dir):
@@ -537,13 +550,13 @@ def odoo_audit_module_folder(path: str) -> str:
             if not os.path.exists(models_init):
                 mod_issues.append("[MISSING FILE] models/__init__.py is missing!")
             else:
-                with open(models_init, "r", encoding="utf-8") as f:
-                    models_init_content = f.read()
-                for py_file in os.listdir(models_dir):
-                    if py_file.endswith(".py") and py_file != "__init__.py":
-                        stem = py_file[:-3]
-                        if f"from . import {stem}" not in models_init_content and f"import {stem}" not in models_init_content:
-                            mod_issues.append(f"[ORPHAN MODEL] File 'models/{py_file}' exists on disk but is not imported in models/__init__.py! It will never load.")
+                ok_mi, models_init_content = security_guard.read_bounded_text(models_init)
+                if ok_mi:
+                    for py_file in os.listdir(models_dir):
+                        if py_file.endswith(".py") and py_file != "__init__.py":
+                            stem = py_file[:-3]
+                            if f"from . import {stem}" not in models_init_content and f"import {stem}" not in models_init_content:
+                                mod_issues.append(f"[ORPHAN MODEL] File 'models/{py_file}' exists on disk but is not imported in models/__init__.py! It will never load.")
 
         for root, _, files in os.walk(mod):
             if ".git" in root or "__pycache__" in root:
@@ -551,12 +564,9 @@ def odoo_audit_module_folder(path: str) -> str:
             for f in files:
                 if f.endswith((".py", ".xml", ".csv", ".js", ".scss", ".md")):
                     f_path = os.path.join(root, f)
-                    try:
-                        with open(f_path, "r", encoding="utf-8", errors="ignore") as fl:
-                            if conflict_regex.search(fl.read()):
-                                mod_issues.append(f"[GIT CONFLICT] Unresolved merge conflict marker found in: {os.path.relpath(f_path, mod)}")
-                    except Exception:
-                        pass
+                    ok_f, f_text = security_guard.read_bounded_text(f_path)
+                    if ok_f and conflict_regex.search(f_text):
+                        mod_issues.append(f"[GIT CONFLICT] Unresolved merge conflict marker found in: {os.path.relpath(f_path, mod)}")
 
         if mod_issues:
             report.append(f"  ⚠ Found {len(mod_issues)} architectural issue(s):")
@@ -569,8 +579,10 @@ def odoo_audit_module_folder(path: str) -> str:
 
 def odoo_pre_upgrade_audit(path: str) -> str:
     """Run the complete Pre-Upgrade Safety Gate (Stage 1) on an Odoo module."""
-    if not os.path.exists(path):
-        return f"Error: Path '{path}' does not exist."
+    ok_path, resolved_or_err = security_guard.validate_dir_or_file(path)
+    if not ok_path:
+        return resolved_or_err
+    path = resolved_or_err
 
     manifest_path = os.path.join(path, "__manifest__.py") if os.path.isdir(path) else path
     addon_dir = os.path.dirname(manifest_path) if os.path.isfile(manifest_path) else path
@@ -584,21 +596,21 @@ def odoo_pre_upgrade_audit(path: str) -> str:
 
     m_res = odoo_validate_manifest(manifest_path)
     report.extend(["\n[1/5] Manifest & Asset Paths Check:", m_res])
-    if "Error:" in m_res or "❌" in m_res:
+    if any(tok in m_res for tok in ("Error:", "❌", "⚠ Missing", "Syntax Error")):
         has_errors = True
 
     views_dir = os.path.join(addon_dir, "views")
     if os.path.exists(views_dir):
         x_res = odoo_validate_xml(views_dir)
         report.extend(["\n[2/5] XML Views & XPaths Check:", x_res])
-        if "❌" in x_res or "Error:" in x_res:
+        if any(tok in x_res for tok in ("❌", "Error:", "Fatal", "Warning:", "Deprecation:")):
             has_errors = True
     else:
         report.append("\n[2/5] XML Views & XPaths Check: No views/ folder found.")
 
     fo_res = odoo_audit_module_folder(addon_dir)
     report.extend(["\n[3/5] Folder & Ghost File Audit:", fo_res])
-    if "❌" in fo_res or "CRITICAL" in fo_res:
+    if any(tok in fo_res for tok in ("❌", "CRITICAL", "⚠ Found", "[GHOST FILE]", "[MISSING FILE]", "[CASCADE IMPORT]", "[ORPHAN MODEL]", "[GIT CONFLICT]", "Error:")):
         has_errors = True
 
     report.append("\n[4/5] Deep AST & Security Inspection:")
@@ -608,18 +620,31 @@ def odoo_pre_upgrade_audit(path: str) -> str:
             if f.endswith((".py", ".xml", ".csv")):
                 fpath = os.path.join(root, f)
                 res = odoo_audit_file(fpath)
-                if "❌" in res or "CRITICAL" in res:
+                if any(
+                    tok in res
+                    for tok in (
+                        "❌",
+                        "CRITICAL",
+                        "[HIGH RISK]",
+                        "[MUTABLE DEFAULT]",
+                        "[BATCH SIGNATURE]",
+                        "[PERFORMANCE",
+                        "[INDEX HAZARD]",
+                        "[DEPRECATED]",
+                        "[TYPE ERROR]",
+                    )
+                ):
                     file_issues += 1
                     report.append(f"  • {os.path.relpath(fpath, addon_dir)}:\n{res}")
     if file_issues == 0:
-        report.append("✓ AST File Security: Zero SQL injection, unsafe sudo(), or compute loop issues found.")
+        report.append("✓ AST File Security: Zero SQL injection, unsafe compute loop, or deprecated view issues found.")
     else:
         has_errors = True
 
     report.append("\n[5/5] Static Linter Check (pylint-odoo):")
     l_res = odoo_pylint(addon_dir)
     report.append(l_res)
-    if "E:" in l_res or "CRITICAL" in l_res:
+    if re.search(r"(?m)(?::\d+:\d+:\s*[EFW]\d+|^[EFW]:|sql-injection|Error running pylint|Security Block:)", l_res) or "CRITICAL" in l_res:
         has_errors = True
 
     report.append("\n==================================================")

@@ -1,0 +1,42 @@
+{
+  "name": "memory_record_fix",
+  "description": "Record a collision-safe project fix memory with provenance and verification check.",
+  "parameters": {
+    "properties": {
+      "title": {
+        "title": "Title",
+        "type": "string"
+      },
+      "content": {
+        "title": "Content",
+        "type": "string"
+      },
+      "project_path": {
+        "default": ".",
+        "title": "Project Path",
+        "type": "string"
+      },
+      "evidence": {
+        "default": "",
+        "title": "Evidence",
+        "type": "string"
+      },
+      "files": {
+        "default": "",
+        "title": "Files",
+        "type": "string"
+      },
+      "tags": {
+        "default": "",
+        "title": "Tags",
+        "type": "string"
+      }
+    },
+    "required": [
+      "title",
+      "content"
+    ],
+    "title": "memory_record_fixArguments",
+    "type": "object"
+  }
+}

@@ -27,8 +27,10 @@ if os.path.isdir(_FB_SRC) and _FB_SRC not in sys.path:
 import security_guard  # noqa: E402, F401
 from piwd005_core import (  # noqa: E402
     api_probe,
+    ask,
     design,
     intelligence,
+    memory,  # noqa: F401
     providers,
     router,
     sast,
@@ -69,20 +71,20 @@ def super_api_test(url: str, method: str = "GET", headers: Optional[Dict[str, st
     return api_probe.super_api_test(url, method=method, headers=headers, data=data, allow_mutating=allow_mutating)
 
 
-def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutating: bool = False) -> str:
-    return api_probe.super_api_suite(base_url, endpoints=endpoints, allow_mutating=allow_mutating)
+def super_api_suite(base_url: str, endpoints: Optional[str] = None, allow_mutating: bool = False, allow_4xx: bool = False) -> str:
+    return api_probe.super_api_suite(base_url, endpoints=endpoints, allow_mutating=allow_mutating, allow_4xx=allow_4xx)
 
 
 def super_slo_probe(url: str, requests_count: int = 10, p95_budget_ms: int = 500) -> str:
     return api_probe.super_slo_probe(url, requests_count=requests_count, p95_budget_ms=p95_budget_ms)
 
 
-def super_blueprint(name: str, blueprint_type: str = "fullstack", stack: str = "FastAPI + React + PostgreSQL") -> str:
-    return design.super_blueprint(name, blueprint_type=blueprint_type, stack=stack)
+def super_blueprint(name: str, blueprint_type: str = "fullstack", stack: str = "FastAPI + React + PostgreSQL", target_path: Optional[str] = None) -> str:
+    return design.super_blueprint(name, blueprint_type=blueprint_type, stack=stack, target_path=target_path)
 
 
-def super_php_scaffold(framework: str, component_type: str, name: str, output_dir: Optional[str] = None) -> str:
-    return design.super_php_scaffold(framework, component_type, name, output_dir=output_dir)
+def super_php_scaffold(framework: str, component_type: str, name: str, output_dir: Optional[str] = None, overwrite: bool = False) -> str:
+    return design.super_php_scaffold(framework, component_type, name, output_dir=output_dir, overwrite=overwrite)
 
 
 def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
@@ -131,6 +133,26 @@ def super_model_route(
         preferred_provider=preferred_provider,
     )
     return json.dumps(plan, indent=2)
+
+
+def super_ask(
+    question: str,
+    target_path: str = ".",
+    task_complexity: str = "balanced",
+    privacy_mode: str = "standard",
+    preferred_provider: str = "",
+    execute: bool = True,
+    dry_run: bool = False,
+) -> str:
+    return ask.super_ask(
+        question=question,
+        target_path=target_path,
+        task_complexity=task_complexity,
+        privacy_mode=privacy_mode,
+        preferred_provider=preferred_provider,
+        execute=execute,
+        dry_run=dry_run,
+    )
 
 
 def super_verify(target_path: str = ".", run_tests: bool = False) -> str:

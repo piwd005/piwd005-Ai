@@ -14,21 +14,50 @@ from typing import Any, Dict, List
 from . import intelligence, memory, sast, security
 
 
+def _find_tool(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for bindir in (
+        os.path.dirname(sys.executable),
+        os.path.expanduser("~/.local/share/piwd005-ai/venv/bin"),
+    ):
+        cand = os.path.join(bindir, name)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
 def super_doctor() -> str:
-    """Run an automated polyglot self-diagnostic check across compilers, runtimes, container tools, browser engines, and AI directives."""
+    """Run an automated polyglot self-diagnostic check across core tools, scanners, runtimes, and AI directives."""
     report = [
         "==================================================",
         "🚀 UNIVERSAL SUPER-AI DEVELOPER HEALTH CHECK",
         "==================================================",
     ]
-    all_ok = True
+    core_ok = True
+    missing_optional: List[str] = []
 
     py_ver = sys.version_info
     if py_ver >= (3, 10):
         report.append(f"✓ Python Runtime: {py_ver.major}.{py_ver.minor}.{py_ver.micro} (Supported: >= 3.10)")
     else:
-        all_ok = False
+        core_ok = False
         report.append(f"❌ Python Runtime: {py_ver.major}.{py_ver.minor}.{py_ver.micro} (Requires Python >= 3.10)")
+
+    if shutil.which("git"):
+        report.append("✓ Version Control: git command line operational.")
+    else:
+        core_ok = False
+        report.append("❌ Version Control: git not found in PATH.")
+
+    for tool_lbl, bin_name in (("Ruff Python Linter", "ruff"), ("Semgrep SAST", "semgrep"), ("Gitleaks Secret Scanner", "gitleaks")):
+        found_t = _find_tool(bin_name)
+        if found_t:
+            report.append(f"✓ {tool_lbl}: {found_t}")
+        else:
+            missing_optional.append(bin_name)
+            report.append(f"ℹ {tool_lbl}: Not installed (optional deep scanner)")
 
     node_bin = shutil.which("node")
     if node_bin:
@@ -38,10 +67,15 @@ def super_doctor() -> str:
         except Exception:
             report.append(f"✓ Node.js Runtime: Detected at {node_bin}")
     else:
+        missing_optional.append("node")
         report.append("ℹ Node.js: Not installed on host (Required for JS/TS/React runtime)")
 
     npm_bin = shutil.which("npm")
-    report.append(f"✓ npm Package Manager: Installed ({npm_bin})" if npm_bin else "ℹ npm: Not installed on host")
+    if npm_bin:
+        report.append(f"✓ npm Package Manager: Installed ({npm_bin})")
+    else:
+        missing_optional.append("npm")
+        report.append("ℹ npm: Not installed on host")
 
     php_bin = shutil.which("php")
     if php_bin:
@@ -51,24 +85,33 @@ def super_doctor() -> str:
         except Exception:
             report.append(f"✓ PHP Runtime: Detected at {php_bin}")
     else:
+        missing_optional.append("php")
         report.append("ℹ PHP: Not installed on host (Required for Laravel / CodeIgniter)")
 
     composer_bin = shutil.which("composer")
-    report.append(f"✓ Composer Dependency Manager: Installed ({composer_bin})" if composer_bin else "ℹ Composer: Not installed on host")
+    if composer_bin:
+        report.append(f"✓ Composer Dependency Manager: Installed ({composer_bin})")
+    else:
+        missing_optional.append("composer")
+        report.append("ℹ Composer: Not installed on host")
 
     for lbl, bin_name, cmd_arg, note in (
-        ("Go", "go", "version", "Optional for systems development"),
-        ("Rust", "rustc", "--version", "Optional for systems development"),
+        ("Go", "go", "version", "Optional for Go development"),
+        ("Rust", "rustc", "--version", "Optional for Rust development"),
+        ("Java/Maven", "mvn", "--version", "Optional for JVM/Spring builds"),
+        ("Flutter", "flutter", "--version", "Optional for Flutter/Dart"),
+        (".NET", "dotnet", "--version", "Optional for C#/.NET"),
         ("Docker", "docker", "--version", "Optional for container orchestration"),
     ):
         found = shutil.which(bin_name)
         if found:
             try:
-                ver = subprocess.check_output([found, cmd_arg], text=True, timeout=5).strip()
+                ver = subprocess.check_output([found, cmd_arg], text=True, timeout=5).splitlines()[0].strip()
                 report.append(f"✓ {lbl} Runtime: {ver}")
             except Exception:
                 report.append(f"✓ {lbl}: Installed at {found}")
         else:
+            missing_optional.append(bin_name)
             report.append(f"ℹ {lbl}: Not detected on host ({note})")
 
     try:
@@ -78,22 +121,17 @@ def super_doctor() -> str:
             browser.close()
         report.append("✓ Visual QA Engine: Playwright Chromium browser is installed and operational.")
     except ImportError:
-        all_ok = False
-        report.append("❌ Visual QA Engine: python-playwright package not installed.")
+        missing_optional.append("playwright")
+        report.append("⚠ Visual QA Engine: python-playwright package not installed (install --pack web).")
     except Exception as exc:
-        all_ok = False
+        missing_optional.append("chromium")
         report.append(f"⚠ Visual QA Engine: Chromium launch failed ({security.redact_secrets(str(exc))}). Run: playwright install chromium")
 
     if importlib.util.find_spec("psycopg2") is not None:
         report.append("✓ Database Client: psycopg2-binary installed for direct PostgreSQL inspection.")
     else:
+        missing_optional.append("psycopg2")
         report.append("ℹ Database Client: psycopg2 not installed (Direct DB query audit unavailable).")
-
-    if shutil.which("git"):
-        report.append("✓ Version Control: git command line operational.")
-    else:
-        all_ok = False
-        report.append("❌ Version Control: git not found in PATH.")
 
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     skills_dir = os.path.expanduser("~/.gemini/config/skills")
@@ -105,7 +143,8 @@ def super_doctor() -> str:
         active_skills = [d for d in os.listdir(local_skills_dir) if os.path.isdir(os.path.join(local_skills_dir, d))]
         report.append(f"✓ AI Engineering Skills: {len(active_skills)} skills active in repository.")
     else:
-        report.append("⚠ AI Engineering Skills: skills directory not found.")
+        core_ok = False
+        report.append("❌ AI Engineering Skills: skills directory not found.")
 
     agents_path = os.path.expanduser("~/.gemini/config/AGENTS.md")
     local_agents = os.path.join(repo_root, "AGENTS.md")
@@ -114,16 +153,116 @@ def super_doctor() -> str:
     elif os.path.exists(local_agents):
         report.append("✓ Core Directives: Repository AGENTS.md verified (Universal Laws active).")
     else:
-        report.append("⚠ Core Directives: AGENTS.md missing.")
+        core_ok = False
+        report.append("❌ Core Directives: AGENTS.md missing.")
 
     report.append("==================================================")
-    report.append("🎉 UNIVERSAL STATUS: 100% HEALTHY & PRODUCTION-READY" if all_ok else "⚠ UNIVERSAL STATUS: WARNINGS DETECTED (Review items above)")
+    if not core_ok:
+        report.append("⛔ UNIVERSAL STATUS: ACTION REQUIRED (Core checks failed)")
+    elif missing_optional:
+        report.append(f"✅ UNIVERSAL STATUS: CORE READY (Optional tools missing: {', '.join(missing_optional[:8])})")
+    else:
+        report.append("🎉 UNIVERSAL STATUS: 100% HEALTHY & FULL-STACK READY")
     report.append("==================================================")
     return "\n".join(report)
 
 
+def _detect_test_commands(root: str) -> tuple[List[List[str]], List[str]]:
+    """Detect native test & project-local verification commands and any missing runtimes."""
+    cmds: List[List[str]] = []
+    missing_runners: List[str] = []
+
+    if os.path.isfile(os.path.join(root, "tsconfig.json")):
+        if shutil.which("npx"):
+            cmds.append(["npx", "--no-install", "tsc", "--noEmit"])
+        else:
+            missing_runners.append("npx (for TypeScript tsc --noEmit)")
+
+    pkg_file = os.path.join(root, "package.json")
+    if os.path.isfile(pkg_file):
+        try:
+            pkg = json.loads(open(pkg_file, "r", encoding="utf-8", errors="ignore").read())
+            test_script = str((pkg.get("scripts") or {}).get("test") or "").strip()
+            if test_script and "no test specified" not in test_script.lower():
+                if shutil.which("npm"):
+                    cmds.append(["npm", "test"])
+                else:
+                    missing_runners.append("npm (for package.json test script)")
+        except Exception:
+            pass
+
+    if os.path.isdir(os.path.join(root, "tests")) or any(
+        fn.startswith("test_") and fn.endswith(".py") for fn in os.listdir(root)
+    ):
+        pytest_bin = _find_tool("pytest")
+        if pytest_bin:
+            cmds.append([pytest_bin, "-q"])
+        elif os.path.isdir(os.path.join(root, "tests")):
+            cmds.append([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"])
+
+    if os.path.isfile(os.path.join(root, "artisan")):
+        if shutil.which("php"):
+            cmds.append(["php", "artisan", "test"])
+        else:
+            missing_runners.append("php (for artisan test)")
+    elif os.path.isfile(os.path.join(root, "vendor", "bin", "phpunit")):
+        if shutil.which("php"):
+            cmds.append(["php", os.path.join("vendor", "bin", "phpunit")])
+        else:
+            missing_runners.append("php (for vendor/bin/phpunit)")
+
+    if os.path.isfile(os.path.join(root, "vendor", "bin", "phpstan")):
+        if shutil.which("php"):
+            cmds.append(["php", os.path.join("vendor", "bin", "phpstan"), "analyse", "--no-progress"])
+        else:
+            missing_runners.append("php (for vendor/bin/phpstan)")
+
+    if os.path.isfile(os.path.join(root, "gradlew")):
+        cmds.append(["./gradlew", "test"])
+
+    if os.path.isfile(os.path.join(root, "go.mod")):
+        if shutil.which("go"):
+            cmds.append(["go", "test", "./..."])
+        else:
+            missing_runners.append("go (for go test ./...)")
+
+    if os.path.isfile(os.path.join(root, "Cargo.toml")):
+        if shutil.which("cargo"):
+            cmds.append(["cargo", "test"])
+        else:
+            missing_runners.append("cargo (for cargo test)")
+
+    if os.path.isfile(os.path.join(root, "pom.xml")):
+        if shutil.which("mvn"):
+            cmds.append(["mvn", "test", "-q"])
+        else:
+            missing_runners.append("mvn (for mvn test)")
+
+    if os.path.isfile(os.path.join(root, "pubspec.yaml")):
+        if shutil.which("flutter"):
+            cmds.append(["flutter", "test"])
+        elif shutil.which("dart"):
+            cmds.append(["dart", "test"])
+        else:
+            missing_runners.append("flutter/dart (for flutter/dart test)")
+
+    if any(fn.endswith((".csproj", ".sln")) for fn in os.listdir(root)):
+        if shutil.which("dotnet"):
+            cmds.append(["dotnet", "test"])
+        else:
+            missing_runners.append("dotnet (for dotnet test)")
+
+    if os.path.isfile(os.path.join(root, "Gemfile")) and os.path.isdir(os.path.join(root, "spec")):
+        if shutil.which("bundle"):
+            cmds.append(["bundle", "exec", "rspec"])
+        else:
+            missing_runners.append("bundle (for rspec)")
+
+    return cmds, missing_runners
+
+
 def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
-    """Run static SAST/AST + stack-native syntax/test verification with secret-scrubbed subprocess execution."""
+    """Run static SAST/AST + trusted system linters + stack-native test execution."""
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     if not ok_t:
         return target_or_err
@@ -136,7 +275,7 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
         f"Detected Stacks: {', '.join(info['stacks'])}",
     ]
     failed = False
-    safe_env = security.sanitized_subprocess_env()
+    safe_env = security.sanitized_subprocess_env({"CI": "1", "GIT_TERMINAL_PROMPT": "0"})
 
     sec_out = sast.run_sec_audit(root)
     lines.append("\n[1] SAST Security Audit:")
@@ -146,14 +285,19 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
 
     php_files = []
     py_files = []
-    for cur, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in ("vendor", "node_modules", ".git", "venv", ".venv", "__pycache__")]
-        for fn in files:
-            full_fn = os.path.join(cur, fn)
-            if fn.endswith(".php"):
-                php_files.append(full_fn)
-            elif fn.endswith(".py"):
-                py_files.append(full_fn)
+    if os.path.isdir(root):
+        for cur, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in ("vendor", "node_modules", ".git", "venv", ".venv", "__pycache__")]
+            for fn in files:
+                full_fn = os.path.join(cur, fn)
+                if fn.endswith(".php"):
+                    php_files.append(full_fn)
+                elif fn.endswith(".py"):
+                    py_files.append(full_fn)
+    elif root.endswith(".php"):
+        php_files.append(root)
+    elif root.endswith(".py"):
+        py_files.append(root)
 
     max_scan = 5000
     php_checked = php_files[:max_scan]
@@ -185,8 +329,9 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
 
     linter_notes: List[str] = []
     if py_files:
-        if shutil.which("ruff"):
-            rf = subprocess.run(["ruff", "check", "--select", "E9,F", root], capture_output=True, text=True, env=safe_env, timeout=30)
+        ruff_bin = _find_tool("ruff")
+        if ruff_bin:
+            rf = subprocess.run([ruff_bin, "check", "--select", "E9,F", root], capture_output=True, text=True, env=safe_env, timeout=30)
             if rf.returncode != 0:
                 failed = True
                 linter_notes.append("ruff: FAIL -> " + " | ".join(rf.stdout.strip().splitlines()[:3]))
@@ -194,39 +339,29 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
                 linter_notes.append("ruff: PASS")
         else:
             linter_notes.append("ruff: SKIPPED (not installed)")
-    if php_files and os.path.isfile(os.path.join(root, "vendor", "bin", "phpstan")):
-        ps = subprocess.run([os.path.join(root, "vendor", "bin", "phpstan"), "analyse", "--no-progress"], cwd=root, env=safe_env, capture_output=True, text=True, timeout=60)
-        if ps.returncode != 0:
-            failed = True
-            linter_notes.append("phpstan: FAIL -> " + " | ".join(ps.stdout.strip().splitlines()[-3:]))
-        else:
-            linter_notes.append("phpstan: PASS")
-    for ext_tool, cmd in (
-        ("gitleaks", ["gitleaks", "dir", "--no-banner", "--redact", root]),
-        ("semgrep", ["semgrep", "--config", "auto", "--quiet", "--error", root]),
+    for ext_tool, cmd_args in (
+        ("gitleaks", ["dir", "--no-banner", "--redact", root]),
+        ("semgrep", ["--config", "auto", "--quiet", "--error", root]),
     ):
-        if shutil.which(ext_tool):
-            er = subprocess.run(cmd, capture_output=True, text=True, env=safe_env, timeout=60)
+        ext_bin = _find_tool(ext_tool)
+        if ext_bin:
+            er = subprocess.run([ext_bin, *cmd_args], capture_output=True, text=True, env=safe_env, timeout=60)
             if er.returncode != 0:
                 failed = True
                 linter_notes.append(f"{ext_tool}: FAIL -> " + " | ".join((er.stdout or er.stderr).strip().splitlines()[:3]))
             else:
                 linter_notes.append(f"{ext_tool}: PASS")
     if linter_notes:
-        lines.append("\n[4] Native Linters & External Scanners:\n - " + "\n - ".join(linter_notes))
+        lines.append("\n[4] Trusted System Linters & External Scanners:\n - " + "\n - ".join(linter_notes))
 
-    if run_tests:
+    if run_tests and os.path.isdir(root):
         use_bwrap = os.environ.get("PIWD005_SANDBOX_TESTS") == "1" and shutil.which("bwrap") is not None
-        test_cmds = []
-        if os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
-            test_cmds.append(["npx", "--no-install", "tsc", "--noEmit"])
-        if os.path.isdir(os.path.join(root, "tests")) and shutil.which("pytest"):
-            test_cmds.append(["pytest", "-q"])
-        if os.path.isfile(os.path.join(root, "artisan")) and shutil.which("php"):
-            test_cmds.append(["php", "artisan", "test"])
-        if os.path.isfile(os.path.join(root, "gradlew")):
-            test_cmds.append(["./gradlew", "test"])
-
+        test_cmds, missing_runners = _detect_test_commands(root)
+        if missing_runners:
+            failed = True
+            lines.append("\n[5] Native Test Runners Missing (FAIL — cannot verify tests): " + ", ".join(missing_runners))
+        if not test_cmds and not missing_runners:
+            lines.append("\n[5] Native Tests: No runnable test suite detected.")
         for cmd in test_cmds:
             exec_cmd = (
                 ["bwrap", "--ro-bind", "/usr", "/usr", "--bind", root, root, "--unshare-net", "--die-with-parent", "--chdir", root] + cmd
@@ -250,24 +385,33 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _scan_line_secrets(raw_line: str) -> List[str]:
+    hits: List[str] = []
+    for pat, label in security.SECRET_PATTERNS:
+        if pat.search(raw_line):
+            hits.append(label)
+            break
+    return hits
+
+
 def super_git_audit(target_path: str = ".") -> str:
-    """Scan unstaged/staged git diffs and untracked files for secrets, debug leftovers, conflict markers, and unsafe patterns."""
-    root = os.path.abspath(target_path)
+    """Scan unstaged/staged git diffs and untracked files for secrets, conflict markers, and debug leftovers."""
+    ok_t, target_or_err = security.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     if not shutil.which("git"):
         return "Error: git is not installed."
-    st = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True, timeout=15)
+    st = security.safe_git_run(root, ["status", "--porcelain"], timeout=15)
     if st.returncode != 0:
         return f"Not a git repository: {root}"
 
-    unstaged = subprocess.run(["git", "-C", root, "diff", "-U0"], capture_output=True, text=True, timeout=20).stdout
-    staged = subprocess.run(["git", "-C", root, "diff", "--cached", "-U0"], capture_output=True, text=True, timeout=20).stdout
+    unstaged = security.safe_git_run(root, ["diff", "-U0"], timeout=20).stdout
+    staged = security.safe_git_run(root, ["diff", "--cached", "-U0"], timeout=20).stdout
     diff = unstaged + "\n" + staged
 
     code_exts = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".php", ".sh", ".bash", ".go", ".rb", ".java", ".kt"}
-    universal_patterns = [
-        ("CRITICAL", "Conflict Marker", re.compile(r"^\+\s*(?:<{7}|={7}|>{7})(?:\s|$)")),
-        ("CRITICAL", "Hardcoded Secret", re.compile(r"""^\+.*(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----|(?:^|[\s,(])password\s*[:=]\s*(?:'[^'\r\n]{4,}'|"[^"\r\n]{4,}"))""", re.I)),
-    ]
+    conflict_re = re.compile(r"^\+\s*(?:<{7}|={7}|>{7})(?:\s|$)")
     code_patterns = [
         ("HIGH", "Debug Leftover", re.compile(r"^\+.*\b(?:dd\(|var_dump\(|print_r\(|pdb\.set_trace\(|breakpoint\()")),
         ("MEDIUM", "Console Log", re.compile(r"^\+.*\bconsole\.log\(")),
@@ -281,38 +425,40 @@ def super_git_audit(target_path: str = ".") -> str:
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
-        is_code = os.path.splitext(cur_file)[1].lower() in code_exts
-        active_patterns = universal_patterns + (code_patterns if is_code else [])
-        for sev, title, pat in active_patterns:
-            if pat.search(line):
-                snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security.redact_secrets(line[1:].strip()[:120])
-                findings.append(f"[{sev}] {title} in {cur_file}: {snippet}")
+        raw_content = line[1:]
+        if conflict_re.search(line):
+            findings.append(f"[CRITICAL] Conflict Marker in {cur_file}: {security.redact_secrets(raw_content.strip()[:120])}")
+        if _scan_line_secrets(raw_content):
+            findings.append(f"[CRITICAL] Hardcoded Secret in {cur_file}: [REDACTED SECRET]")
+        if os.path.splitext(cur_file)[1].lower() in code_exts:
+            for sev, title, pat in code_patterns:
+                if pat.search(line):
+                    findings.append(f"[{sev}] {title} in {cur_file}: {security.redact_secrets(raw_content.strip()[:120])}")
 
-    untracked_proc = subprocess.run(
-        ["git", "-C", root, "ls-files", "--others", "--exclude-standard"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+    untracked_proc = security.safe_git_run(root, ["ls-files", "--others", "--exclude-standard"], timeout=15)
     for rel_u in untracked_proc.stdout.splitlines():
         rel_u = rel_u.strip()
         if not rel_u:
             continue
         full_u = os.path.join(root, rel_u)
-        if os.path.basename(rel_u).startswith(".env") and os.path.basename(rel_u) not in (".env.example", ".env.sample"):
+        bname = os.path.basename(rel_u).lower()
+        if bname.startswith(".env") and bname not in (".env.example", ".env.sample"):
             findings.append(f"[HIGH] Untracked Environment File: {rel_u} (verify ignored in .gitignore)")
             continue
         ok_u, u_text = security.read_bounded_text(full_u)
         if not ok_u:
             continue
         is_code_u = os.path.splitext(rel_u)[1].lower() in code_exts
-        active_u = universal_patterns + (code_patterns if is_code_u else [])
         for lno, raw_ln in enumerate(u_text.splitlines(), start=1):
             prefixed = "+" + raw_ln
-            for sev, title, pat in active_u:
-                if pat.search(prefixed):
-                    snippet = "[REDACTED SECRET]" if title == "Hardcoded Secret" else security.redact_secrets(raw_ln.strip()[:120])
-                    findings.append(f"[{sev}] {title} in untracked {rel_u}:{lno}: {snippet}")
+            if conflict_re.search(prefixed):
+                findings.append(f"[CRITICAL] Conflict Marker in untracked {rel_u}:{lno}: {security.redact_secrets(raw_ln.strip()[:120])}")
+            if _scan_line_secrets(raw_ln):
+                findings.append(f"[CRITICAL] Hardcoded Secret in untracked {rel_u}:{lno}: [REDACTED SECRET]")
+            if is_code_u:
+                for sev, title, pat in code_patterns:
+                    if pat.search(prefixed):
+                        findings.append(f"[{sev}] {title} in untracked {rel_u}:{lno}: {security.redact_secrets(raw_ln.strip()[:120])}")
 
     changed_cnt = len([ln for ln in st.stdout.splitlines() if ln.strip()])
     out = [
@@ -334,33 +480,43 @@ def super_git_audit(target_path: str = ".") -> str:
 
 def super_ops_audit(target_path: str = ".") -> str:
     """Audit Dockerfile, docker-compose, and .env tracking for production DevOps/SRE hygiene."""
-    root = os.path.abspath(target_path)
+    ok_t, target_or_err = security.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     findings: List[str] = []
 
     for df_name in ("Dockerfile", "dockerfile"):
         df = os.path.join(root, df_name)
         if os.path.isfile(df):
-            with open(df, "r", encoding="utf-8", errors="replace") as f:
-                txt = f.read()
+            ok_df, txt = security.read_bounded_text(df)
+            if not ok_df:
+                findings.append(f"[HIGH] {df_name}: {txt}")
+                continue
             if re.search(r"^\s*FROM\s+\S+:latest\b", txt, re.M):
                 findings.append(f"[MEDIUM] {df_name}: Avoid mutable ':latest' base image tag; pin version.")
-            if not re.search(r"^\s*USER\s+", txt, re.M):
+            users = re.findall(r"^\s*USER\s+(\S+)", txt, re.M)
+            if not users:
                 findings.append(f"[HIGH] {df_name}: Missing non-root 'USER' instruction (runs as root).")
+            elif users[-1].lower().split(":", 1)[0] in ("root", "0"):
+                findings.append(f"[CRITICAL] {df_name}: Final 'USER {users[-1]}' still runs container as root.")
             if not re.search(r"^\s*HEALTHCHECK\s+", txt, re.M):
                 findings.append(f"[LOW] {df_name}: Missing 'HEALTHCHECK' instruction.")
 
     for cf_name in ("docker-compose.yml", "docker-compose.yaml", "compose.yml"):
         cf = os.path.join(root, cf_name)
         if os.path.isfile(cf):
-            with open(cf, "r", encoding="utf-8", errors="replace") as f:
-                txt = f.read()
+            ok_cf, txt = security.read_bounded_text(cf)
+            if not ok_cf:
+                findings.append(f"[HIGH] {cf_name}: {txt}")
+                continue
             if "restart:" not in txt:
                 findings.append(f"[MEDIUM] {cf_name}: No 'restart:' policy configured on services.")
             if "privileged: true" in txt:
                 findings.append(f"[CRITICAL] {cf_name}: 'privileged: true' container detected.")
 
     if shutil.which("git") and os.path.isdir(os.path.join(root, ".git")):
-        tracked = subprocess.run(["git", "-C", root, "ls-files", ".env"], capture_output=True, text=True, timeout=5).stdout.strip()
+        tracked = security.safe_git_run(root, ["ls-files", ".env"], timeout=5).stdout.strip()
         if tracked:
             findings.append("[CRITICAL] .env file is tracked by git! Remove from index and rotate secrets.")
 
@@ -372,10 +528,13 @@ def super_ops_audit(target_path: str = ".") -> str:
 
 def super_diff_risk(target_path: str = ".") -> str:
     """Analyze git diff blast radius & risk score (LOW/MEDIUM/HIGH/CRITICAL) and recommend targeted checks."""
-    root = os.path.abspath(target_path)
+    ok_t, target_or_err = security.validate_dir_or_file(target_path)
+    if not ok_t:
+        return target_or_err
+    root = target_or_err
     if not shutil.which("git"):
         return "Error: git is not installed."
-    st = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True, timeout=15)
+    st = security.safe_git_run(root, ["status", "--porcelain"], timeout=15)
     if st.returncode != 0:
         return f"Not a git repository: {root}"
 
@@ -506,7 +665,7 @@ def super_db_check(target: str = "", dsn_env: str = "PIWD005_DB_DSN", _block_inl
 
 
 def super_context(target_path: str = ".") -> str:
-    """Zero-guesswork codebase cartographer enriched with symbol maps, DB models, endpoints, and verified memories."""
+    """Zero-guesswork codebase cartographer enriched with symbol maps, DB models, endpoints, and collision-safe memories."""
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     if not ok_t:
         return target_or_err
@@ -515,8 +674,8 @@ def super_context(target_path: str = ".") -> str:
     git_branch = None
     recent_commits: List[str] = []
     if shutil.which("git") and os.path.isdir(os.path.join(root, ".git")):
-        git_branch = subprocess.run(["git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip()
-        recent_commits = subprocess.run(["git", "-C", root, "log", "-n", "5", "--oneline"], capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+        git_branch = security.safe_git_run(root, ["rev-parse", "--abbrev-ref", "HEAD"], timeout=5).stdout.strip()
+        recent_commits = security.safe_git_run(root, ["log", "-n", "5", "--oneline"], timeout=5).stdout.strip().splitlines()
 
     env_keys: List[str] = []
     for ef in (".env.example", ".env.sample"):
@@ -530,13 +689,14 @@ def super_context(target_path: str = ".") -> str:
     if os.path.isfile(os.path.join(root, ".env")) and not env_keys:
         env_keys.append(".env present (not read per security policy)")
 
-    scope = os.path.basename(root) or "global"
-    verified_notes: List[Dict[str, Any]] = []
+    project_memories: List[Dict[str, Any]] = []
+    global_preferences: List[Dict[str, Any]] = []
     try:
-        mem_data = json.loads(memory.memory_list(scope=scope, limit=5, verified_only=True))
-        verified_notes = mem_data.get("results", [])
+        brief = json.loads(memory.memory_project_brief(root, limit=5))
+        project_memories = brief.get("project_memories", [])
+        global_preferences = brief.get("global_preferences", [])
     except Exception:
-        verified_notes = []
+        pass
 
     return json.dumps(
         {
@@ -544,7 +704,10 @@ def super_context(target_path: str = ".") -> str:
             "git_branch": git_branch,
             "recent_commits": recent_commits,
             "env_keys": sorted(set(env_keys))[:40],
-            "verified_memories": verified_notes,
+            "memory_scope": memory.project_scope_for(root),
+            "verified_memories": [m for m in project_memories if m.get("verification_status") == "verified"],
+            "project_memories": project_memories,
+            "global_preferences": global_preferences,
         },
         indent=2,
     )

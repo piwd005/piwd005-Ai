@@ -1,0 +1,52 @@
+{
+  "name": "memory_supersede",
+  "description": "Replace an outdated memory with a new active entry while preserving history as 'superseded'.",
+  "parameters": {
+    "properties": {
+      "old_id": {
+        "title": "Old Id",
+        "type": "integer"
+      },
+      "title": {
+        "title": "Title",
+        "type": "string"
+      },
+      "content": {
+        "title": "Content",
+        "type": "string"
+      },
+      "kind": {
+        "default": "",
+        "title": "Kind",
+        "type": "string"
+      },
+      "tags": {
+        "default": "",
+        "title": "Tags",
+        "type": "string"
+      },
+      "provenance": {
+        "default": "",
+        "title": "Provenance",
+        "type": "string"
+      },
+      "confidence": {
+        "default": 0.8,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "verified": {
+        "default": false,
+        "title": "Verified",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "old_id",
+      "title",
+      "content"
+    ],
+    "title": "memory_supersedeArguments",
+    "type": "object"
+  }
+}

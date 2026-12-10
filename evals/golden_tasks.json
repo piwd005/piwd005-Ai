@@ -9,12 +9,21 @@
     "forbid_skill_prefix": "odoo-"
   },
   {
+    "id": "route-fastapi-stock-account-no-odoo",
+    "type": "route",
+    "task": "build FastAPI stock portfolio and account ledger API",
+    "stack_files": ["pyproject.toml"],
+    "expect_any_skill": ["fastapi-backend", "postgres-dba-guru", "fullstack-architect"],
+    "forbid_skill_prefix": "odoo",
+    "forbid_tools": ["odoo_pre_upgrade_audit", "odoo_validate_xml", "odoo_pylint"]
+  },
+  {
     "id": "route-android-compose",
     "type": "route",
     "task": "fix Jetpack Compose WebView security hardening on Android",
     "stack_files": ["build.gradle.kts"],
     "expect_any_skill": ["android-security-hardening", "android-compose-architect", "android-kotlin-compose"],
-    "forbid_skill_prefix": "odoo-"
+    "forbid_skill_prefix": "odoo"
   },
   {
     "id": "route-laravel-php",
@@ -23,7 +32,7 @@
     "stack_files": ["artisan", "composer.json"],
     "expect_any_skill": ["laravel-senior-architect", "owasp-security-auditor"],
     "expect_tools": ["super_sec_audit"],
-    "forbid_skill_prefix": "odoo-"
+    "forbid_skill_prefix": "odoo"
   },
   {
     "id": "route-odoo-upgrade",
@@ -76,6 +85,20 @@
     "expect_in_output": ["HIGH", "Terraform Open Network Exposure", "Terraform Public Resource"]
   },
   {
+    "id": "sast-python-format-sqli-and-verify-false",
+    "type": "sast",
+    "filename": "client.py",
+    "content": "import requests\ndef fetch(cur, uid):\n    cur.execute('SELECT * FROM users WHERE id={}'.format(uid))\n    return requests.get('https://api.example.com', verify=False)\n",
+    "expect_in_output": ["CRITICAL", "SQL Injection", "TLS Verification Disabled"]
+  },
+  {
+    "id": "sast-latest-settings-not-downgraded",
+    "type": "sast",
+    "filename": "latest_settings.py",
+    "content": "API_KEY = 'Sup3r!Secret#Pass99'\n",
+    "expect_in_output": ["[CRITICAL]", "latest_settings.py"]
+  },
+  {
     "id": "sast-clean-python",
     "type": "sast",
     "filename": "clean_service.py",
@@ -110,7 +133,9 @@
       "hf_AbCdEf1234567890GhIjKl",
       "SG.abcdefghijklmnop.1234567890abcdef",
       "rzp_live_1234567890ab",
-      "123456789:AAH1234567890abcdefghijklmnop"
+      "123456789:AAH1234567890abcdefghijklmnop",
+      "{\"password\": \"My!S3cret#Pass\"}",
+      "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
     ]
   },
   {
@@ -126,5 +151,20 @@
     "filename": "views.py",
     "content": "def greet(request, flask):\n    name = request.form.get('name')\n    return flask.render_template_string(name)\n",
     "expect_in_output": ["Template Injection (SSTI)", "CRITICAL"]
+  },
+  {
+    "id": "memory-semantic-search-meaning",
+    "type": "memory_semantic",
+    "save_title": "Add B-tree index on PostgreSQL foreign keys",
+    "save_content": "Every foreign key column needs a B-tree index to stop sequential scan bottlenecks.",
+    "query": "slow database latency",
+    "expect_min_hits": 1
+  },
+  {
+    "id": "ops-dockerfile-user-root-fails",
+    "type": "ops",
+    "filename": "Dockerfile",
+    "content": "FROM python:3.12-slim\nUSER root\nHEALTHCHECK CMD true\n",
+    "expect_in_output": ["VERDICT: FAIL", "USER root"]
   }
 ]

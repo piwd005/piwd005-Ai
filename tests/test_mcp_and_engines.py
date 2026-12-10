@@ -160,7 +160,7 @@ class McpAndEngineTests(unittest.TestCase):
     def test_static_mcp_schemas_match_live_servers(self):
         builder = _load_mod("mcp_schema_builder", "scripts/build_mcp_schemas.py")
         schemas = asyncio.run(builder.collect_schemas(Path(REPO_ROOT)))
-        self.assertEqual(len(schemas), 42)
+        self.assertEqual(len(schemas), 45)
         schema_dir = Path(REPO_ROOT) / "mcp-schemas"
         self.assertEqual({p.name for p in schema_dir.glob("*.json")}, set(schemas.keys()))
         for fname, expected in schemas.items():
@@ -415,7 +415,7 @@ class McpAndEngineTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("42 MCP schemas", proc.stdout)
+        self.assertIn("45 MCP schemas", proc.stdout)
 
     def test_pg_dsn_bypass_and_mcp_inline_password_block(self):
         super_mcp = _load_mod("super_mcp_dsn", "plugins/super-dev/mcp_server.py")

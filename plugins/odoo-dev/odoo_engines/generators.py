@@ -28,8 +28,8 @@ def odoo_scaffold_module(
         model_name = clean_addon.replace("_", ".")
     if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)*", model_name):
         return f"Security Block: Invalid Odoo technical model_name '{model_name}' (allowed: lowercase dot-separated identifiers)."
-    if odoo_version not in ("16.0", "17.0", "18.0", "19.0", "20.0"):
-        return f"Security Block: Invalid odoo_version '{odoo_version}'."
+    if odoo_version not in ("18.0", "19.0", "20.0"):
+        return f"Security Block: Unsupported odoo_version '{odoo_version}' (scaffold uses Odoo 18/19/20 syntax; supported: 18.0, 19.0, 20.0)."
     clean_model_file = model_name.replace(".", "_")
     model_class_name = "".join(part.capitalize() for part in model_name.split("."))
     if not model_class_name.isidentifier():
@@ -52,6 +52,7 @@ def odoo_scaffold_module(
         'mail',
     ],
     'data': [
+        'security/{clean_model_file}_security.xml',
         'security/ir.model.access.csv',
         'views/{clean_model_file}_views.xml',
         'views/menu_views.xml',
@@ -273,8 +274,7 @@ class {model_class_name}(models.Model):
 <odoo>
     <menuitem id="menu_{clean_addon}_root"
               name="{clean_addon.replace("_", " ").title()}"
-              sequence="50"
-              web_icon="{clean_addon},static/description/icon.png"/>
+              sequence="50"/>
 
     <menuitem id="menu_{clean_addon}_operations"
               name="Operations"
@@ -286,6 +286,15 @@ class {model_class_name}(models.Model):
               parent="menu_{clean_addon}_operations"
               action="action_{clean_model_file}"
               sequence="10"/>
+</odoo>
+""",
+        os.path.join("security", f"{clean_model_file}_security.xml"): f"""<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="rule_{clean_model_file}_multi_company" model="ir.rule">
+        <field name="name">{model_name}: Multi-Company Isolation</field>
+        <field name="model_id" ref="model_{clean_model_file}"/>
+        <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
+    </record>
 </odoo>
 """,
         os.path.join("security", "ir.model.access.csv"): f"""id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink

@@ -59,6 +59,15 @@ class SecurityVisitor(ast.NodeVisitor):
                 return ""
             if fn == "input":
                 return "input()"
+            if fn == "format":
+                for a in list(node.args) + [kw.value for kw in node.keywords]:
+                    ar = self._expr_taint_reason(a)
+                    if ar:
+                        return ar
+                if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+                    up = node.func.value.value.upper()
+                    if any(kw in up for kw in ("SELECT ", "INSERT ", "UPDATE ", "DELETE ")):
+                        return "str.format() SQL formatting"
             base_r = self._expr_taint_reason(node.func)
             if base_r:
                 return base_r
@@ -164,7 +173,7 @@ class SecurityVisitor(ast.NodeVisitor):
                         "message": "torch.load() without weights_only=True uses pickle and can execute arbitrary code. Pass weights_only=True or use safetensors.",
                     })
 
-        # 4. Command injection (subprocess shell mode, os.system, or tainted flow)
+        # 4. Command injection & TLS bypass & unsafe temp/archive
         if func_name == "system" and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "os":
             self.findings.append({
                 "severity": "CRITICAL",
@@ -172,6 +181,25 @@ class SecurityVisitor(ast.NodeVisitor):
                 "type": "Command Injection",
                 "message": "os.system() uses a shell. Use subprocess.run([...], shell=False) with parameterized arguments.",
             })
+        if func_name == "mktemp" and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "tempfile":
+            self.findings.append({
+                "severity": "HIGH",
+                "line": node.lineno,
+                "type": "Insecure Temp File",
+                "message": "tempfile.mktemp() is vulnerable to TOCTOU race conditions. Use tempfile.NamedTemporaryFile or mkstemp().",
+            })
+        if func_name in ("md5", "sha1") and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "hashlib":
+            used_for_sec_false = any(
+                kw.arg == "usedforsecurity" and isinstance(kw.value, ast.Constant) and kw.value.value is False
+                for kw in node.keywords
+            )
+            if not used_for_sec_false:
+                self.findings.append({
+                    "severity": "MEDIUM",
+                    "line": node.lineno,
+                    "type": "Weak Hash Algorithm",
+                    "message": f"hashlib.{func_name}() is cryptographically weak. Use SHA-256+ or Argon2id/bcrypt for secrets/passwords.",
+                })
         for kw in node.keywords:
             if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
                 self.findings.append({
@@ -180,8 +208,15 @@ class SecurityVisitor(ast.NodeVisitor):
                     "type": "Command Injection",
                     "message": "subprocess invoked in shell mode. Pass an argument list with shell=False.",
                 })
+            elif kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                self.findings.append({
+                    "severity": "HIGH",
+                    "line": node.lineno,
+                    "type": "TLS Verification Disabled",
+                    "message": "verify=False disables TLS certificate validation and exposes connections to MITM attacks.",
+                })
 
-        # 5. SQL Injection via direct formatting OR tainted variable flow in .execute()/.executemany()
+        # 5. SQL Injection via direct formatting (.format, f-string, %, +) OR tainted variable flow in .execute()/.executemany()
         if func_name in ("execute", "executemany") and node.args:
             arg0 = node.args[0]
             if isinstance(arg0, ast.JoinedStr):
@@ -197,6 +232,13 @@ class SecurityVisitor(ast.NodeVisitor):
                     "line": node.lineno,
                     "type": "SQL Injection",
                     "message": "SQL query formed using string concatenation/formatting (%) in .execute(). Use parameterized queries.",
+                })
+            elif isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Attribute) and arg0.func.attr == "format":
+                self.findings.append({
+                    "severity": "CRITICAL",
+                    "line": node.lineno,
+                    "type": "SQL Injection",
+                    "message": "SQL query formed using .format() in .execute(). Use parameterized queries (e.g. %s or ?).",
                 })
             elif isinstance(arg0, ast.Name) and arg0.id in self._tainted:
                 src = self._tainted[arg0.id]
@@ -217,8 +259,15 @@ _SCAN_EXTS = (
 )
 
 _SECRET_PATTERNS = [
-    (re.compile(r"""(?:api[_-]?key|secret|token|password|auth[_-]?token|jwt[_-]?secret|client[_-]?secret)\s*[:=]\s*['"][A-Za-z0-9_\-\.]{12,}['"]""", re.IGNORECASE), "Exposed Secret / API Key"),
+    (
+        re.compile(
+            r"""(?:["'][A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|auth[_-]?token|jwt[_-]?secret|client[_-]?secret|private[_-]?key)[A-Za-z0-9_.-]*["']\s*:\s*|(?:^|[\s,({])[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|auth[_-]?token|jwt[_-]?secret|client[_-]?secret|private[_-]?key)[A-Za-z0-9_.-]*\s*[:=]\s*)(['"])(?!changeme|example|placeholder|\*+|\[REDACTED|\$\{)(?:(?!\1)[^\r\n]){8,}\1""",
+            re.IGNORECASE,
+        ),
+        "Exposed Secret / API Key",
+    ),
     (re.compile(r"""-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"""), "Hardcoded Private Key"),
+    (re.compile(r"""github_pat_[0-9A-Za-z_]{20,}"""), "GitHub Fine-Grained Token"),
     (re.compile(r"""ghp_[A-Za-z0-9]{20,}"""), "GitHub Personal Access Token"),
     (re.compile(r"""glpat-[0-9A-Za-z_-]{16,}"""), "GitLab Personal Access Token"),
     (re.compile(r"""xox[baprs]-[0-9A-Za-z-]{10,}"""), "Slack Token"),
@@ -237,6 +286,7 @@ _JS_VULN_PATTERNS = [
     (re.compile(r"""dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:"""), "HIGH", "XSS Risk", "Use of dangerouslySetInnerHTML without verified DOMPurify sanitization."),
     (re.compile(r"""\bdocument\.write\s*\("""), "HIGH", "XSS Risk", "Use of document.write() can introduce DOM-based XSS."),
     (re.compile(r"""\binnerHTML\s*=\s*`.*?\$\{.*?\}"""), "HIGH", "DOM XSS", "Dynamic template interpolation into innerHTML. Use textContent or React safe binding."),
+    (re.compile(r"""rejectUnauthorized\s*:\s*false\b"""), "HIGH", "TLS Verification Disabled", "rejectUnauthorized: false disables Node.js TLS certificate verification."),
 ]
 
 _PHP_VULN_PATTERNS = [
@@ -328,7 +378,13 @@ def run_sec_audit(target_path: str) -> str:
             except Exception as exc:
                 scan_errors.append(f"{rel_path}: AST parse error ({exc})")
 
-        is_test_fixture = any(t in rel_path.lower() for t in ("test", "fixture", "mock", "example"))
+        is_test_fixture = bool(
+            re.search(
+                r"(?:^|[/\\])(?:tests?|evals?|fixtures?|mocks?|examples?|specs?)(?:$|[/\\])|(?:^|[/\\])(?:test_[^/\\]+|[^/\\]+_(?:test|fixture|mock|example)\.[^/\\]+)$",
+                rel_path,
+                re.IGNORECASE,
+            )
+        )
         is_k8s_yaml = file_path.endswith((".yaml", ".yml")) and ("apiVersion:" in content and "kind:" in content)
 
         for line_no, line in enumerate(content.splitlines(), start=1):
@@ -394,9 +450,13 @@ def run_sec_audit(target_path: str) -> str:
         for se in scan_errors[:10]:
             report.append(f"  - {se}")
     if findings:
+        has_blocking = any(not f.startswith("[LOW/") for f in findings)
         report.append(f"Findings Detected: {len(findings)}\n")
         report.extend(findings)
-        report.append("\n⛔ SECURITY VERDICT: ACTION REQUIRED - Review and fix identified findings before deployment.")
+        if has_blocking:
+            report.append("\n⛔ SECURITY VERDICT: ACTION REQUIRED - Review and fix identified findings before deployment.")
+        else:
+            report.append("\nℹ SECURITY VERDICT: LOW / TEST-FIXTURE FINDINGS ONLY (No production blockers detected).")
     elif scan_errors:
         report.append(f"\n⚠️ SECURITY VERDICT: INCOMPLETE ({len(scan_errors)} file(s) failed to scan/parse)")
     else:

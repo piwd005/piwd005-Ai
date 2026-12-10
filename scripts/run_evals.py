@@ -51,6 +51,10 @@ def run_evals(eval_file: Path) -> tuple[int, int, list[dict]]:
                     if forbid and any(s.startswith(forbid) for s in skills):
                         ok = False
                         detail = f"Forbidden prefix '{forbid}' appeared in {skills}"
+                    for ftool in task.get("forbid_tools", []):
+                        if ftool in tools:
+                            ok = False
+                            detail = f"Forbidden tool '{ftool}' appeared in {tools}"
 
             elif ttype == "sast":
                 with tempfile.TemporaryDirectory(dir=priv_root) as td:
@@ -76,6 +80,32 @@ def run_evals(eval_file: Path) -> tuple[int, int, list[dict]]:
                         ok = False
                         detail = f"Secret leaked or unredacted for sample starting '{sample[:6]}...'"
                         break
+
+            elif ttype == "memory_semantic":
+                with tempfile.TemporaryDirectory(dir=str(security_guard.get_private_tmp_dir())) as td:
+                    old_mem = os.environ.get("PIWD005_MEMORY_DB")
+                    os.environ["PIWD005_MEMORY_DB"] = os.path.join(td, "eval_mem.db")
+                    try:
+                        super_engine.memory.memory_save(task["save_title"], task["save_content"], kind="architecture", scope="eval")
+                        found = json.loads(super_engine.memory.memory_search(task["query"], scope="eval"))
+                        if found.get("count", 0) < task.get("expect_min_hits", 1):
+                            ok = False
+                            detail = f"Semantic search for '{task['query']}' returned {found.get('count', 0)} hits"
+                    finally:
+                        if old_mem is None:
+                            os.environ.pop("PIWD005_MEMORY_DB", None)
+                        else:
+                            os.environ["PIWD005_MEMORY_DB"] = old_mem
+
+            elif ttype == "ops":
+                with tempfile.TemporaryDirectory(dir=priv_root) as td:
+                    (Path(td) / task["filename"]).write_text(task["content"], encoding="utf-8")
+                    out = super_engine.super_ops_audit(td)
+                    for expected in task.get("expect_in_output", []):
+                        if expected not in out:
+                            ok = False
+                            detail = f"Missing '{expected}' in ops audit output"
+                            break
             else:
                 ok = False
                 detail = f"Unknown eval type: {ttype}"

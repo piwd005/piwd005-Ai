@@ -1,12 +1,12 @@
 """Playwright headless Chromium inspection and multi-viewport QA engine."""
 
 import os
-import sys
 import tempfile
 import time
 from typing import Callable, List, Optional
+from urllib.parse import urlparse
 
-from . import security
+from . import docx_report, security
 
 try:
     from playwright.sync_api import sync_playwright as _default_sync_playwright
@@ -77,7 +77,7 @@ def super_web_capture(
                 device_scale_factor=2,
                 user_agent="Mozilla/5.0 (SuperAI-Inspector; Universal QA Engine)",
             )
-            security.install_playwright_egress_guard(context)
+            security.install_playwright_egress_guard(context, allowed_netloc=urlparse(url).netloc)
             page = context.new_page()
 
             page.on(
@@ -182,7 +182,7 @@ def super_web_audit(
             browser = p.chromium.launch(headless=True, args=launch_args)
             for label, w, h, shot_path in viewports:
                 context = browser.new_context(viewport={"width": w, "height": h})
-                security.install_playwright_egress_guard(context)
+                security.install_playwright_egress_guard(context, allowed_netloc=urlparse(url).netloc)
                 page = context.new_page()
                 page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {security.redact_secrets(str(err))}"))
                 page.on(
@@ -238,17 +238,8 @@ def super_web_audit(
         any_fail = True
 
     if out_docx:
-        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        for sp in (
-            os.path.join(repo_root, "skills", "odoo-uat-reporter", "scripts"),
-            os.path.expanduser("~/.gemini/config/skills/odoo-uat-reporter/scripts"),
-        ):
-            if os.path.isdir(sp) and sp not in sys.path:
-                sys.path.insert(0, sp)
-        from odoo_docx_builder import UATDocxReport
-
         verdict = "FAIL" if any_fail else "PASS"
-        rep = UATDocxReport("Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
+        rep = docx_report.DocxReport("Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
         rep.add_heading("1. Viewport, Timing & Overflow Checks")
         rep.add_table(
             ["Viewport", "Status", "Metrics"],

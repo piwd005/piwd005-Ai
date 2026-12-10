@@ -1,6 +1,7 @@
 """Reusable styled .docx UAT report builder (Navy #1B365D + status badges)."""
 
 import os
+import sys
 import zipfile
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
@@ -8,6 +9,12 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
+
+_CUR = os.path.dirname(os.path.abspath(__file__))
+_REPO_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(_CUR))), "src")
+for _p in (_REPO_SRC, os.path.expanduser("~/.local/share/piwd005-ai/src")):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 NAVY = RGBColor(0x1B, 0x36, 0x5D)
 SLATE = RGBColor(0x47, 0x55, 0x69)

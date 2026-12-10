@@ -180,9 +180,45 @@ def super_audit_report(path: str = ".", out_docx: Optional[str] = None, url: Opt
 
 
 @server.tool()
-def super_blueprint(name: str, blueprint_type: str = "fullstack", stack: str = "FastAPI + React + PostgreSQL") -> str:
-    """Generate an Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix)."""
-    return audit_log.audited_call("super_blueprint", "read", super_engine.super_blueprint, name, blueprint_type=blueprint_type, stack=stack, target=name)
+def super_ask(
+    question: str,
+    target_path: str = ".",
+    task_complexity: str = "balanced",
+    privacy_mode: str = "standard",
+    preferred_provider: str = "",
+    execute: bool = False,
+) -> str:
+    """Answer or prepare a prompt grounded in project intelligence, global preferences, and semantic memories."""
+    ok, msg = security_guard.validate_dir_or_file(target_path)
+    if not ok:
+        return msg
+    if execute and privacy_mode != "local_only" and os.environ.get("PIWD005_ALLOW_MODEL_EXEC") != "1":
+        return "Safety Block: Live cloud model execution via MCP requires PIWD005_ALLOW_MODEL_EXEC=1 (or pass execute=False / privacy_mode='local_only')."
+    tier = "mutating" if execute else "read"
+    return audit_log.audited_call(
+        "super_ask",
+        tier,
+        super_engine.super_ask,
+        question,
+        target_path=msg,
+        task_complexity=task_complexity,
+        privacy_mode=privacy_mode,
+        preferred_provider=preferred_provider,
+        execute=execute,
+        dry_run=not execute,
+        target=msg,
+    )
+
+
+@server.tool()
+def super_blueprint(
+    name: str,
+    blueprint_type: str = "fullstack",
+    stack: str = "FastAPI + React + PostgreSQL",
+    target_path: Optional[str] = None,
+) -> str:
+    """Generate a stack-aware Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix)."""
+    return audit_log.audited_call("super_blueprint", "read", super_engine.super_blueprint, name, blueprint_type=blueprint_type, stack=stack, target_path=target_path, target=name)
 
 
 @server.tool()

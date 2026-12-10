@@ -56,10 +56,11 @@ def main():
     p_api.add_argument("--data", default=None, help="Request JSON or string body")
 
     # 5. blueprint
-    p_bp = subparsers.add_parser("blueprint", help="Generate an Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix)")
+    p_bp = subparsers.add_parser("blueprint", help="Generate a stack-aware Architectural Pre-Flight Blueprint (C4, ER model, state machine, API matrix)")
     p_bp.add_argument("name", help="System or service name (e.g. 'OrderService' or 'PaymentGateway')")
-    p_bp.add_argument("--type", default="fullstack", choices=["fullstack", "microservice", "api", "system"], help="Architecture type")
+    p_bp.add_argument("--type", default="fullstack", choices=["fullstack", "microservice", "event-driven", "api", "mobile", "cli", "odoo", "system"], help="Architecture type")
     p_bp.add_argument("--stack", default="FastAPI + React + PostgreSQL", help="Technology stack summary")
+    p_bp.add_argument("--target", default=None, help="Optional project path to ground blueprint with live repo intelligence")
 
     # 6. php (Laravel & CodeIgniter Suite)
     p_php = subparsers.add_parser("php", help="Laravel & CodeIgniter Super-Senior Suite (Scaffolding, SAST security audit)")
@@ -73,6 +74,7 @@ def main():
     p_php_scaf.add_argument("type", help="Component type (laravel: action, request, resource, model; ci3: service, repository, controller; ci4: model, controller)")
     p_php_scaf.add_argument("name", help="Name of the component (e.g. CreateOrder, StoreUser)")
     p_php_scaf.add_argument("--output", default=None, help="Destination directory to save file")
+    p_php_scaf.add_argument("--overwrite", action="store_true", help="Overwrite existing scaffold destination file")
 
     # 7. discover
     p_disc = subparsers.add_parser("discover", help="Auto-detect project stacks (Odoo, Laravel, Next/React, Python, Android), configs, and test commands")
@@ -81,7 +83,7 @@ def main():
     # 8. verify
     p_ver = subparsers.add_parser("verify", help="Run deterministic SAST + PHP/Python syntax & stack verification in one command")
     p_ver.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
-    p_ver.add_argument("--run-tests", action="store_true", help="Also execute detected native tests/typecheck (pytest, tsc, artisan, gradlew)")
+    p_ver.add_argument("--run-tests", action="store_true", help="Also execute detected native tests/typecheck (pytest, tsc, go test, cargo test, npm test, artisan, gradlew)")
 
     # 9. web-audit
     p_wa = subparsers.add_parser("web-audit", help="Multi-viewport Playwright QA (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) + optional .docx report")
@@ -94,9 +96,10 @@ def main():
     p_ga.add_argument("path", default=".", nargs="?", help="Git repository path (default: .)")
 
     # 11. api-suite
-    p_as = subparsers.add_parser("api-suite", help="Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 5xx and latency")
+    p_as = subparsers.add_parser("api-suite", help="Probe OpenAPI /openapi.json GET routes or comma-separated endpoints for 4xx/5xx and latency")
     p_as.add_argument("base_url", help="Base API URL (e.g. http://localhost:8000)")
     p_as.add_argument("--endpoints", default=None, help="Optional comma-separated endpoints (e.g. GET:/health,GET:/api/items)")
+    p_as.add_argument("--allow-4xx", action="store_true", help="Allow expected 4xx responses (404 still fails unless verified)")
 
     # 12. db-check
     p_db = subparsers.add_parser("db-check", help="Check SQLite file or PostgreSQL DB for unindexed foreign keys and lock contention")
@@ -153,7 +156,28 @@ def main():
     p_mr.add_argument("--system", default="", help="Optional system prompt when --execute is set")
     p_mr.add_argument("--execute", action="store_true", help="Invoke the selected configured provider with retry & fallback")
 
-    # 22. odoo (Delegates to bin/odoo-dev)
+    # 22. ask
+    p_ask = subparsers.add_parser("ask", help="Answer an engineering question grounded in saved preferences, project memories, and codebase intelligence")
+    p_ask.add_argument("question", help="Question to ask about the project or engineering pattern")
+    p_ask.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
+    p_ask.add_argument("--complexity", choices=["fast", "balanced", "reasoning"], default="balanced")
+    p_ask.add_argument("--privacy", choices=["standard", "local_only"], default="standard")
+    p_ask.add_argument("--provider", default="", help="Preferred provider (anthropic, openai, gemini, ollama, openrouter)")
+    p_ask.add_argument("--dry-run", action="store_true", help="Output grounded prompt & routing plan without calling an external model")
+
+    # 23. remember
+    p_rem = subparsers.add_parser("remember", help="Save or supersede a personal preference, decision, or fix in engineering memory")
+    p_rem.add_argument("title", help="Short summary title")
+    p_rem.add_argument("content", help="Detailed rule, decision, or fix note")
+    p_rem.add_argument("--kind", default="note", choices=["preference", "architecture", "decision", "fix", "regression", "runbook", "doc", "suggestion", "note"])
+    p_rem.add_argument("--scope", default="", help="Memory scope (defaults to collision-safe project scope for --path, or 'global' for preferences)")
+    p_rem.add_argument("--path", default=".", help="Project path used when deriving project scope (default: .)")
+    p_rem.add_argument("--tags", default="", help="Space or comma-separated tags")
+    p_rem.add_argument("--provenance", default="", help="Verification command/file evidence")
+    p_rem.add_argument("--verified", action="store_true", help="Mark verified (requires concrete test/command provenance)")
+    p_rem.add_argument("--supersede", type=int, default=None, help="Existing memory ID to supersede cleanly")
+
+    # 24. odoo (Delegates to bin/odoo-dev)
     p_odoo = subparsers.add_parser("odoo", help="Enterprise Odoo Developer Suite (Delegates to odoo-dev with all subcommands)")
     p_odoo.add_argument("odoo_args", nargs=argparse.REMAINDER, help="Arguments passed directly to odoo-dev")
 
@@ -168,12 +192,13 @@ def main():
     elif args.command == "api":
         print(super_engine.super_api_test(args.url, args.method, data=args.data))
     elif args.command == "blueprint":
-        print(super_engine.super_blueprint(args.name, args.type, args.stack))
+        target = os.path.abspath(args.target) if args.target else None
+        print(super_engine.super_blueprint(args.name, args.type, args.stack, target_path=target))
     elif args.command == "php":
         if args.php_action == "audit":
             print(super_engine.super_sec_audit(os.path.abspath(args.path)))
         elif args.php_action == "scaffold":
-            print(super_engine.super_php_scaffold(args.framework, args.type, args.name, args.output))
+            print(super_engine.super_php_scaffold(args.framework, args.type, args.name, args.output, overwrite=args.overwrite))
     elif args.command == "discover":
         print(super_engine.super_discover(os.path.abspath(args.path)))
     elif args.command == "verify":
@@ -192,7 +217,7 @@ def main():
         if "VERDICT: FAIL" in out:
             sys.exit(1)
     elif args.command == "api-suite":
-        out = super_engine.super_api_suite(args.base_url, args.endpoints)
+        out = super_engine.super_api_suite(args.base_url, args.endpoints, allow_4xx=args.allow_4xx)
         print(out)
         if "VERDICT: FAIL" in out:
             sys.exit(1)
@@ -235,6 +260,47 @@ def main():
                 execute=args.execute,
             )
         )
+    elif args.command == "ask":
+        print(
+            super_engine.super_ask(
+                args.question,
+                target_path=os.path.abspath(args.path),
+                task_complexity=args.complexity,
+                privacy_mode=args.privacy,
+                preferred_provider=args.provider,
+                execute=not args.dry_run,
+                dry_run=args.dry_run,
+            )
+        )
+    elif args.command == "remember":
+        mem_mod = super_engine.memory
+        proj_abs = os.path.abspath(args.path)
+        if args.supersede is not None:
+            print(
+                mem_mod.memory_supersede(
+                    args.supersede,
+                    title=args.title,
+                    content=args.content,
+                    kind=args.kind,
+                    tags=args.tags,
+                    provenance=args.provenance,
+                    verified=args.verified,
+                )
+            )
+        else:
+            eff_scope = args.scope.strip() or ("global" if args.kind == "preference" else mem_mod.project_scope_for(proj_abs))
+            print(
+                mem_mod.memory_save(
+                    title=args.title,
+                    content=args.content,
+                    kind=args.kind,
+                    scope=eff_scope,
+                    tags=args.tags,
+                    provenance=args.provenance,
+                    verified=args.verified,
+                    project_root="" if eff_scope == "global" else proj_abs,
+                )
+            )
     elif args.command == "odoo":
         odoo_dev_bin = os.path.join(repo_root, "bin", "odoo-dev")
         if not os.path.exists(odoo_dev_bin):

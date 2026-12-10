@@ -1,0 +1,42 @@
+{
+  "name": "super_ask",
+  "description": "Answer or prepare a prompt grounded in project intelligence, global preferences, and semantic memories.",
+  "parameters": {
+    "properties": {
+      "question": {
+        "title": "Question",
+        "type": "string"
+      },
+      "target_path": {
+        "default": ".",
+        "title": "Target Path",
+        "type": "string"
+      },
+      "task_complexity": {
+        "default": "balanced",
+        "title": "Task Complexity",
+        "type": "string"
+      },
+      "privacy_mode": {
+        "default": "standard",
+        "title": "Privacy Mode",
+        "type": "string"
+      },
+      "preferred_provider": {
+        "default": "",
+        "title": "Preferred Provider",
+        "type": "string"
+      },
+      "execute": {
+        "default": false,
+        "title": "Execute",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "question"
+    ],
+    "title": "super_askArguments",
+    "type": "object"
+  }
+}
