@@ -127,14 +127,18 @@ def main():
     p_tg.add_argument("--output", default=None, help="Output test file path (default: tests/test_<model>.py)")
 
     # 18. uat-discover
-    p_ud = subparsers.add_parser("uat-discover", help="Auto-discover module menus, actions, reports, and workspace DB/port config")
+    p_ud = subparsers.add_parser("uat-discover", help="Auto-discover module menus, actions, buttons, routes, reports, and optional reference parity")
     p_ud.add_argument("path", default=".", nargs="?", help="Path to Odoo addon module folder")
+    p_ud.add_argument("--compare", default=None, help="Optional reference module path (e.g. Enterprise module) for 6-dimension parity diff")
 
     # 19. uat-verify
-    p_uv = subparsers.add_parser("uat-verify", help="Verify UAT results JSON and .docx report completeness, freshness, and embedded media")
+    p_uv = subparsers.add_parser("uat-verify", help="Verify UAT results JSON and .docx report completeness, freshness, privacy, and embedded media")
     p_uv.add_argument("results_json", help="Path to uat_results.json")
     p_uv.add_argument("report_docx", help="Path to generated .docx report")
     p_uv.add_argument("--shot-dir", default=None, help="Optional screenshot directory override")
+    p_uv.add_argument("--no-url-db", action="store_true", help="Fail if any URL leaks into .docx text/tables")
+    p_uv.add_argument("--forbid", action="append", default=[], help="Forbidden string (e.g. database name) that must not appear in .docx")
+    p_uv.add_argument("--discover", default=None, help="Optional uat-discover JSON path to enforce report/wizard coverage")
 
     # 20. uat-run
     p_ur = subparsers.add_parser("uat-run", help="Turnkey generic Odoo UAT: tests 100% menus, mobile/tablet, captures PNGs, builds .docx")
@@ -148,6 +152,8 @@ def main():
     p_ur.add_argument("--work-dir", default=None, help="Scratch directory for shots and JSON")
     p_ur.add_argument("--test-save", action="store_true", help="Attempt filling visible required fields and saving forms")
     p_ur.add_argument("--odoo-log", default=None, help="Odoo server logfile path to tail for errors")
+    p_ur.add_argument("--no-url-db", action="store_true", help="Omit target URL and database name from the generated .docx report")
+    p_ur.add_argument("--issues-only", action="store_true", help="Embed screenshots in .docx only for FAIL/BLOCKED items")
 
     # 21. full-audit
     p_fa = subparsers.add_parser("full-audit", help="Run combined pre-upgrade + version compat + pylint-odoo audit in one command")
@@ -215,7 +221,8 @@ def main():
                 sys.path.insert(0, sp)
         if args.command == "uat-discover":
             from discover_module import discover_module
-            print(json.dumps(discover_module(os.path.abspath(args.path)), indent=2))
+            compare_abs = os.path.abspath(args.compare) if args.compare else None
+            print(json.dumps(discover_module(os.path.abspath(args.path), compare_path=compare_abs), indent=2))
         elif args.command == "uat-run":
             from run_generic_uat import run_uat
             sys.exit(
@@ -230,13 +237,22 @@ def main():
                     args.work_dir,
                     args.test_save,
                     args.odoo_log,
+                    no_url_db=args.no_url_db,
+                    issues_only=args.issues_only,
                 )
             )
         else:
             from verify_uat_output import verify_uat_output
-            ok, errs = verify_uat_output(os.path.abspath(args.results_json), os.path.abspath(args.report_docx), args.shot_dir)
+            ok, errs = verify_uat_output(
+                os.path.abspath(args.results_json),
+                os.path.abspath(args.report_docx),
+                args.shot_dir,
+                no_url_db=args.no_url_db,
+                forbidden_terms=args.forbid,
+                discover_json=os.path.abspath(args.discover) if args.discover else None,
+            )
             if ok:
-                print("UAT VERIFY: PASS (all automated completeness, freshness, and media checks passed)")
+                print("UAT VERIFY: PASS (all automated completeness, freshness, privacy, and media checks passed)")
             else:
                 print("UAT VERIFY: FAIL")
                 for e in errs:

@@ -199,6 +199,56 @@ class TestOrder(models.Model):
             self.assertFalse(ok)
             self.assertTrue(any("0 menu checks" in e for e in errs))
 
+    def test_uat_discover_compare_and_verify_privacy(self):
+        """Test discover_module parity diff, missing QWeb Python handler flag, and verify_uat_output privacy/coverage gates."""
+        import json
+        uat_scripts = os.path.join(repo_root, "skills", "odoo-uat-reporter", "scripts")
+        if uat_scripts not in sys.path:
+            sys.path.insert(0, uat_scripts)
+        from discover_module import discover_module
+        from odoo_docx_builder import UATDocxReport
+        from verify_uat_output import verify_uat_output
+
+        with tempfile.TemporaryDirectory() as td:
+            tgt = os.path.join(td, "mod_tgt")
+            ref = os.path.join(td, "mod_ref")
+            os.makedirs(os.path.join(tgt, "views"))
+            os.makedirs(os.path.join(ref, "wizard"))
+            with open(os.path.join(tgt, "views", "rep.xml"), "w") as f:
+                f.write('<odoo><record id="rep1" model="ir.actions.report"><field name="name">Sample Report</field><field name="report_name">mod_tgt.rep1</field></record></odoo>')
+            with open(os.path.join(ref, "wizard", "w.py"), "w") as f:
+                f.write("class RefWizard(models.TransientModel):\n    _name = 'ref.wiz'\n")
+
+            disc = discover_module(tgt, compare_path=ref)
+            self.assertEqual(len(disc["reports_without_python_handler"] if "reports_without_python_handler" in disc else disc["enterprise_comparison"]["reports_without_python_handler"]), 1)
+            self.assertIn("ref.wiz", disc["enterprise_comparison"]["reference_only_models"])
+
+            disc_json = os.path.join(td, "disc.json")
+            with open(disc_json, "w") as f:
+                json.dump(disc, f)
+
+            rj = os.path.join(td, "uat_results.json")
+            with open(rj, "w") as f:
+                json.dump({
+                    "menus": [{"name": "Main", "status": "PASS", "detail": "ok"}],
+                    "workflows": [{"name": "Flow", "status": "PASS", "detail": "ok"}],
+                    "mobile": [{"name": "Mob", "status": "PASS", "detail": "ok"}],
+                    "dialogs": [],
+                    "toasts": [],
+                }, f)
+
+            docx_path = os.path.join(td, "report.docx")
+            rep = UATDocxReport("UAT Test (2026-12-12)", "Target: http://localhost:8069 | DB: secret_db")
+            rep.add_verdict_banner("PASS", "ok")
+            rep.add_table(["K", "V"], [["A", "B"]], [2.0, 2.0])
+            rep.save_and_verify(docx_path)
+
+            ok, errs = verify_uat_output(rj, docx_path, no_url_db=True, forbidden_terms=["secret_db"], discover_json=disc_json)
+            self.assertFalse(ok)
+            self.assertTrue(any("Privacy leak" in e and "URL" in e for e in errs))
+            self.assertTrue(any("secret_db" in e for e in errs))
+            self.assertTrue(any("Sample Report" in e for e in errs))
+
     def test_super_git_audit_and_db_check_sqlite(self):
         """Test that super_git_audit passes on clean repo and super_db_check detects unindexed SQLite FKs."""
         import sqlite3

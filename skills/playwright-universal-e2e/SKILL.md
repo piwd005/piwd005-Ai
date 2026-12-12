@@ -34,3 +34,14 @@ Attach these traps in every E2E fixture:
 
 - Enable Playwright tracing on failure (`context.tracing.start(screenshots=True, snapshots=True, sources=True)` -> save `trace.zip` on error).
 - Capture full-page screenshots and DOM snapshots when an assertion fails so root causes are diagnosed in one pass without guessing.
+
+---
+
+## 4. Full-Surface, Multi-Variant & Dynamic Output Verification (All Web Stacks)
+
+Never stop at a single happy-path form submit:
+1. **100% Interactive Surface Coverage**: Exercise every discovered route, menu, view switcher, tab, modal/wizard, action button, and public/portal endpoint.
+2. **Multi-Variant & Negative Inputs**: Test valid and invalid file uploads (wrong extension/MIME/magic bytes), multiple items/pages, all widget/field types (inputs, checkboxes, radios, selects, dates, signatures/rich editors), and negative validations (missing required fields, invalid emails) to confirm clean user errors instead of `500` crashes.
+3. **Multi-Actor & Authorization Boundaries**: Test sequential/RBAC ordering (block out-of-order or unauthorized actors), and actually open and submit generated public/share/magic links as an anonymous visitor.
+4. **Dynamic Export / Print Data Integrity**: Never mark a PDF, CSV, Excel, or HTML report `PASS` on HTTP 200 or `bytes > 0` alone — parse or inspect the rendered output to confirm real record-specific dynamic values (flag hardcoded/dummy fallback templates as `FAIL`).
+5. **1-to-1 Evidence & Privacy Discipline**: Every defect screenshot must depict the exact failing screen/state described in its caption; when URL/DB omission is requested, verify zero URLs or database names appear in text, tables, or visible screenshot bars.

@@ -84,6 +84,26 @@ class UATDocxReport:
         r.font.color.rgb = NAVY
         return p
 
+    def add_verdict_banner(self, verdict: str, summary: str = ""):
+        vp = self.doc.add_paragraph()
+        vp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        vp.paragraph_format.space_before = Pt(2)
+        vp.paragraph_format.space_after = Pt(10)
+        vr1 = vp.add_run("Overall UAT Verdict: ")
+        vr1.bold = True
+        vr1.font.size = Pt(12)
+        vr1.font.color.rgb = NAVY
+        _, v_fg = STATUS_BG.get(verdict, ("F8FAFC", DARK))
+        vr2 = vp.add_run(verdict)
+        vr2.bold = True
+        vr2.font.size = Pt(12)
+        vr2.font.color.rgb = v_fg
+        if summary:
+            vr3 = vp.add_run(f"  ({summary})")
+            vr3.font.size = Pt(10)
+            vr3.font.color.rgb = SLATE
+        return vp
+
     def add_paragraph(self, text: str, bold: bool = False):
         p = self.doc.add_paragraph()
         r = p.add_run(text)

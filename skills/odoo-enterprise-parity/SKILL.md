@@ -71,3 +71,13 @@ Never deliver UI elements that are empty shells. For EVERY interactive element:
 - [ ] **Explicit Action View Mapping**: Window actions explicitly bind `<field name="view_id" ref="..."/>`.
 - [ ] **Asset Bundle Integrity**: All JS/SCSS imports declared in `__manifest__.py` exist and load without bundle errors.
 - [ ] **Interactive Traceability**: Every button, modal, and report has an operational handler.
+
+---
+
+## 5. Live Behavioral & Functional Parity Gates (When Benchmarking Against Enterprise)
+
+Never compare only menu names or single happy paths. Run `odoo-dev uat-discover <target> --compare <enterprise_module>` and verify live behavior across:
+1. **Models, Wizards & Routes**: Compare `TransientModel` wizards, multi-document/multi-actor models, and all `@http.route` public/portal endpoints.
+2. **Settings Toggles vs. Actual Execution**: Verify whether `res.config.settings` booleans/fields are wired to real backend logic or are UI-only placeholders.
+3. **QWeb / PDF Report Data Binding**: Confirm every `ir.actions.report` has a real `_get_report_values()` handler or dynamic field bindings rather than hardcoded fallback values.
+4. **End-User & Editor UX**: Verify multi-file upload validation, all field/widget types in both builder and end-user forms, sequential order enforcement, anonymous share link flows, and negative validations.

@@ -1,6 +1,7 @@
 """Turnkey Odoo UAT runner: static audit + menus + form/save probes + server log tail + mobile/tablet + .docx."""
 
 import argparse
+from datetime import date
 import os
 import re
 import sys
@@ -102,6 +103,8 @@ def run_uat(
     work_dir: str | None = None,
     test_save: bool = False,
     odoo_log: str | None = None,
+    no_url_db: bool = False,
+    issues_only: bool = False,
 ) -> int:
     info = discover_module(module_path)
     ws = info["workspace"]
@@ -245,37 +248,48 @@ def run_uat(
     all_items = sess.results["menus"] + sess.results["workflows"] + sess.results["mobile"]
     has_fail = any(i["status"] == "FAIL" for i in all_items)
     verdict = "FAIL" if has_fail else "PASS"
+    report_date = date.today().isoformat()
 
+    subtitle = (
+        f"Functional UAT Report | Reporting Date: {report_date}"
+        if no_url_db
+        else f"Target: {target_url} | DB: {target_db or '(auto)'} | Reporting Date: {report_date}"
+    )
     rep = UATDocxReport(
-        f"Functional UAT Report — {info['module']}",
-        f"Target: {target_url} | DB: {target_db or '(auto)'} | Verdict: {verdict}",
+        f"Functional UAT Report — {info['module']} ({report_date})",
+        subtitle,
     )
+    rep.add_verdict_banner(verdict)
     rep.add_heading("1. Executive Summary")
-    rep.add_table(
-        ["Attribute", "Value"],
-        [
-            ["Module", info["module"]],
-            ["Target URL", target_url],
-            ["Static Pre-Upgrade Audit", f"{static_status} — {static_summary[:140]}"],
-            ["Menus Checked", str(len(sess.results["menus"]))],
-            ["Workflows & Forms Checked", str(len(sess.results["workflows"]))],
-            ["Mobile & Tablet Checks", str(len(sess.results["mobile"]))],
-            ["Console / Page Errors", f"{len(sess.results['console_errors'])} / {len(sess.results['page_errors'])}"],
-            ["Overall Verdict", verdict],
-        ],
-        [2.4, 4.8],
-    )
+    summary_rows = [
+        ["Module", info["module"]],
+        ["Reporting Date", report_date],
+    ]
+    if not no_url_db:
+        summary_rows.append(["Target URL", target_url])
+    summary_rows.extend([
+        ["Static Pre-Upgrade Audit", f"{static_status} — {static_summary[:140]}"],
+        ["Menus Checked", str(len(sess.results["menus"]))],
+        ["Workflows & Forms Checked", str(len(sess.results["workflows"]))],
+        ["Mobile & Tablet Checks", str(len(sess.results["mobile"]))],
+        ["Console / Page Errors", f"{len(sess.results['console_errors'])} / {len(sess.results['page_errors'])}"],
+        ["Overall Verdict", verdict],
+    ])
+    rep.add_table(["Attribute", "Value"], summary_rows, [2.4, 4.8])
 
     rep.add_heading("2. Menu & Navigation Coverage")
     rep.add_table(
         ["Menu / Action", "Status", "Observed Detail"],
-        [[m["name"], m["status"], m["detail"]] for m in sess.results["menus"]],
+        [[m["name"], m["status"], m["detail"] if not no_url_db else re.sub(r"https?://\S+", "[redacted]", m["detail"])] for m in sess.results["menus"]],
         [2.4, 1.0, 3.8],
         status_col=1,
     )
 
     rep.add_heading("3. Workflow, Form Probe & Responsive Checks")
-    wf_rows = [[w["name"], w["status"], w["detail"]] for w in sess.results["workflows"] + sess.results["mobile"]]
+    wf_rows = [
+        [w["name"], w["status"], w["detail"] if not no_url_db else re.sub(r"https?://\S+", "[redacted]", w["detail"])]
+        for w in sess.results["workflows"] + sess.results["mobile"]
+    ]
     rep.add_table(["Check", "Status", "Observed Detail"], wf_rows, [2.4, 1.0, 3.8], status_col=1)
 
     if defects:
@@ -284,13 +298,23 @@ def run_uat(
 
     rep.add_heading("5. Visually Verified Evidence" if defects else "4. Visually Verified Evidence")
     for item in all_items:
+        if issues_only and item["status"] not in ("FAIL", "BLOCKED"):
+            continue
         if item.get("screenshot"):
             sp = shot_dir / item["screenshot"]
             if sp.is_file():
-                rep.add_evidence(str(sp), f"[{item['status']}] {item['name']} — {item['detail'][:120]}")
+                detail_txt = item["detail"] if not no_url_db else re.sub(r"https?://\S+", "[redacted]", item["detail"])
+                rep.add_evidence(str(sp), f"[{item['status']}] {item['name']} — {detail_txt[:120]}")
 
     rep.save_and_verify(str(docx_path))
-    ok, errs = verify_uat_output(str(results_path), str(docx_path), str(shot_dir))
+    forbid = [target_db] if (no_url_db and target_db) else []
+    ok, errs = verify_uat_output(
+        str(results_path),
+        str(docx_path),
+        str(shot_dir),
+        no_url_db=no_url_db,
+        forbidden_terms=forbid,
+    )
     if not ok:
         print("UAT VERIFY FAILED:")
         for e in errs:
@@ -312,6 +336,8 @@ if __name__ == "__main__":
     parser.add_argument("--work-dir", default=None, help="Scratch directory for shots and JSON")
     parser.add_argument("--test-save", action="store_true", help="Attempt filling visible required fields and saving forms")
     parser.add_argument("--odoo-log", default=None, help="Optional Odoo server logfile path to tail for errors")
+    parser.add_argument("--no-url-db", action="store_true", help="Omit target URL and database name from generated .docx report")
+    parser.add_argument("--issues-only", action="store_true", help="Embed screenshots in .docx only for FAIL/BLOCKED items")
     args = parser.parse_args()
     sys.exit(
         run_uat(
@@ -325,5 +351,7 @@ if __name__ == "__main__":
             args.work_dir,
             args.test_save,
             args.odoo_log,
+            no_url_db=args.no_url_db,
+            issues_only=args.issues_only,
         )
     )

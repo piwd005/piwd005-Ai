@@ -49,3 +49,11 @@ Guarantee 100% defect-free software across responsive web interfaces, REST/Graph
 - **Largest Contentful Paint (LCP)**: Must be $\le 1.2\text{s}$ on mobile 4G.
 - **Cumulative Layout Shift (CLS)**: Must be $\le 0.05$. Specify explicit `width` and `height` attributes on all images and media.
 - **Keyboard Navigation & ARIA**: All interactive controls must be reachable via `Tab` and actionable with `Enter`/`Space`.
+
+---
+
+## 4. Zero-Vanity Evidence, Dynamic Export & Multi-Actor QA
+
+- **No Shallow Happy-Path Sign-Off**: Exercise 100% of routes/menus, buttons, wizards, negative/invalid inputs (bad MIME/magic bytes, missing required fields), and multi-actor/RBAC state transitions (including opening generated public/share links end-to-end).
+- **Dynamic Export & Print Content Check**: Assert generated PDF/CSV/HTML downloads contain real record-specific data rather than static/hardcoded fallback numbers.
+- **1-to-1 Screenshot & Privacy Gate**: Visually inspect every embedded evidence image via `view_file` against its caption; when privacy (`--no-url-db`) or issue-only screenshots are requested, verify zero URLs/DB names leak and no `PASS` bloat is embedded.

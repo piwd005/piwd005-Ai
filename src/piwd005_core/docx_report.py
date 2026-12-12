@@ -81,6 +81,26 @@ class DocxReport:
         r.font.color.rgb = NAVY
         return p
 
+    def add_verdict_banner(self, verdict: str, summary: str = ""):
+        vp = self.doc.add_paragraph()
+        vp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        vp.paragraph_format.space_before = Pt(2)
+        vp.paragraph_format.space_after = Pt(10)
+        vr1 = vp.add_run("Overall Verdict: ")
+        vr1.bold = True
+        vr1.font.size = Pt(12)
+        vr1.font.color.rgb = NAVY
+        _, v_fg = STATUS_BG.get(verdict, ("F8FAFC", DARK))
+        vr2 = vp.add_run(verdict)
+        vr2.bold = True
+        vr2.font.size = Pt(12)
+        vr2.font.color.rgb = v_fg
+        if summary:
+            vr3 = vp.add_run(f"  ({summary})")
+            vr3.font.size = Pt(10)
+            vr3.font.color.rgb = SLATE
+        return vp
+
     def add_paragraph(self, text: str, bold: bool = False):
         p = self.doc.add_paragraph()
         r = p.add_run(text)
@@ -157,6 +177,24 @@ class DocxReport:
         with zipfile.ZipFile(out_path, "r") as zf:
             media = [n for n in zf.namelist() if n.startswith("word/media/")]
         return {"path": out_path, "bytes": size, "media_count": len(media)}
+
+    @staticmethod
+    def check_privacy_leaks(docx_path: str, no_url_db: bool = True, forbidden_terms: Optional[list[str]] = None) -> list[str]:
+        import re
+        url_re = re.compile(r"(?:https?://\S+|localhost:\d+|127\.0\.0\.1:\d+)", re.I)
+        doc = Document(docx_path)
+        text = "\n".join(
+            [p.text for p in doc.paragraphs if p.text]
+            + [c.text for t in doc.tables for r in t.rows for c in r.cells if c.text]
+        )
+        leaks: list[str] = []
+        if no_url_db:
+            for m in url_re.finditer(text):
+                leaks.append(f"URL leak: {m.group(0)}")
+        for term in forbidden_terms or []:
+            if term and term in text:
+                leaks.append(f"Forbidden term leak: {term}")
+        return leaks
 
 
 UATDocxReport = DocxReport
