@@ -305,6 +305,19 @@ class McpAndEngineTests(unittest.TestCase):
                 self.assertIn("AUDIT REPORT GENERATED:", rep)
                 self.assertTrue(os.path.isfile(full_docx))
 
+                rj = os.path.join(td, "poly_uat.json")
+                with open(rj, "w", encoding="utf-8") as jf:
+                    json.dump({
+                        "routes": [{"name": "/health", "status": "PASS", "detail": "ok"}],
+                        "workflows": [{"name": "Login", "status": "PASS", "detail": "ok"}],
+                        "mobile": [{"name": "Mobile", "status": "PASS", "detail": "ok"}],
+                    }, jf)
+                priv_docx = os.path.join(td, "PrivateAudit.docx")
+                super_engine.super_audit_report(py_proj, out_docx=priv_docx, url="http://localhost:3000", no_url_db=True, issues_only=True)
+                self.assertTrue(os.path.isfile(priv_docx))
+                ok_priv, errs_priv = super_engine.super_uat_verify(rj, priv_docx, no_url_db=True, forbidden_terms=["secret_db"])
+                self.assertTrue(ok_priv, f"Expected privacy UAT verify PASS, got {errs_priv}")
+
     def test_super_db_check_postgres_mocked(self):
         fake_cur = mock.MagicMock()
         fake_cur.fetchone.return_value = (0,)

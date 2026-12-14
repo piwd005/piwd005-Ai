@@ -619,8 +619,12 @@ def super_audit_report(
     url: Optional[str] = None,
     run_tests: bool = False,
     sync_playwright_fn: Optional[Callable] = None,
+    no_url_db: bool = False,
+    issues_only: bool = False,
 ) -> str:
     """Unified Polyglot Engineering Audit & .docx Report (Context + Verify + Ops + Git + Optional Web Screening)."""
+    from datetime import date
+
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     if not ok_t:
         return target_or_err
@@ -636,7 +640,7 @@ def super_audit_report(
     ops_out = verifier.super_ops_audit(root)
     git_out = verifier.super_git_audit(root)
     shot_dir = tempfile.mkdtemp(prefix="super_audit_", dir=str(security.get_private_tmp_dir())) if url else None
-    web_out = web_qa.super_web_audit(url, shot_dir=shot_dir, sync_playwright_fn=sync_playwright_fn) if url else None
+    web_out = web_qa.super_web_audit(url, shot_dir=shot_dir, sync_playwright_fn=sync_playwright_fn, no_url_db=no_url_db, issues_only=issues_only) if url else None
 
     ver_status = "FAIL" if "OVERALL VERIFY VERDICT: FAIL" in ver_out else "PASS"
     ops_status = "FAIL" if "VERDICT: FAIL" in ops_out else "PASS"
@@ -650,6 +654,7 @@ def super_audit_report(
         return lns[idx] if len(lns) > abs(idx) else lns[-1]
 
     overall = "FAIL" if "FAIL" in (ver_status, ops_status, git_status, web_status) else "PASS"
+    report_date = date.today().isoformat()
     if out_docx:
         dest = out_docx
     else:
@@ -660,9 +665,10 @@ def super_audit_report(
         os.chmod(dest, 0o600)
 
     rep = docx_report.DocxReport(
-        f"Engineering Audit & Readiness Report — {os.path.basename(root)}",
-        f"Stacks: {', '.join(ctx['stacks'])} | Branch: {ctx.get('git_branch') or 'N/A'} | Verdict: {overall}",
+        f"Engineering Audit & Readiness Report — {os.path.basename(root)} ({report_date})",
+        f"Stacks: {', '.join(ctx['stacks'])} | Branch: {ctx.get('git_branch') or 'N/A'} | Date: {report_date}",
     )
+    rep.add_verdict_banner(overall)
     rep.add_heading("1. Executive Summary")
     rep.add_table(
         ["Gate", "Status", "Summary"],
@@ -670,7 +676,7 @@ def super_audit_report(
             ["Code & SAST Verification", ver_status, _pick_summary(ver_out, -2, ver_status)],
             ["DevOps / Container Hygiene", ops_status, _pick_summary(ops_out, 1, ops_status)],
             ["Git Pre-Review Audit", git_status, _pick_summary(git_out, -2, git_status)],
-            ["Live Web Multi-Viewport QA", web_status, _pick_summary(web_out, -1, web_status) if web_out else "No --url supplied (skipped)"],
+            ["Live Web Multi-Viewport QA", web_status, _pick_summary(web_out, -1, web_status) if web_out else "No target URL supplied (skipped)"],
         ],
         [2.2, 1.0, 4.0],
         status_col=1,
@@ -687,11 +693,12 @@ def super_audit_report(
         ],
         [2.2, 5.0],
     )
-    if web_out and shot_dir:
+    if web_out and shot_dir and (not issues_only or web_status == "FAIL"):
         rep.add_heading("3. Multi-Viewport Visual Evidence")
         for lbl, fn in [("Desktop (1440x900)", "super_audit_desktop.png"), ("Tablet (768x1024)", "super_audit_tablet.png"), ("Mobile (390x844)", "super_audit_mobile.png")]:
             shot = os.path.join(shot_dir, fn)
             if os.path.isfile(shot):
-                rep.add_evidence(shot, f"{lbl} — {url}")
+                cap = f"{lbl} — Multi-Viewport QA" if no_url_db else f"{lbl} — {url}"
+                rep.add_evidence(shot, cap)
     summary = rep.save_and_verify(dest)
     return f"AUDIT REPORT GENERATED: {summary['path']} ({summary['bytes']} bytes) | VERDICT: {overall}"

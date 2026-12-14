@@ -137,6 +137,8 @@ def super_web_audit(
     wait_ms: int = 2000,
     shot_dir: Optional[str] = None,
     sync_playwright_fn: Optional[Callable] = None,
+    no_url_db: bool = False,
+    issues_only: bool = False,
 ) -> str:
     """Multi-viewport Playwright QA audit (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) with optional .docx report."""
     pw_fn = _resolve_playwright(sync_playwright_fn)
@@ -271,8 +273,12 @@ def super_web_audit(
         any_fail = True
 
     if out_docx:
+        from datetime import date
+        report_date = date.today().isoformat()
         verdict = "FAIL" if any_fail else "PASS"
-        rep = docx_report.DocxReport("Multi-Viewport Web QA Report", f"Target: {url} | Verdict: {verdict}")
+        sub = f"Reporting Date: {report_date}" if no_url_db else f"Target: {url} | Reporting Date: {report_date}"
+        rep = docx_report.DocxReport(f"Multi-Viewport Web QA Report ({report_date})", sub)
+        rep.add_verdict_banner(verdict)
         rep.add_heading("1. Viewport, Timing & Overflow Checks")
         rep.add_table(
             ["Viewport", "Status", "Metrics"],
@@ -294,6 +300,8 @@ def super_web_audit(
         )
         rep.add_heading("3. Visual Evidence")
         for r in rows:
+            if issues_only and r[1] not in ("FAIL", "BLOCKED"):
+                continue
             rep.add_evidence(r[3], f"[{r[1]}] {r[0]} — {r[2]}")
         rep.save_and_verify(out_docx)
 
@@ -305,3 +313,75 @@ def super_web_audit(
     if out_docx:
         summary.append(f"DOCX: {out_docx}")
     return "\n".join(summary)
+
+
+def super_uat_verify(
+    results_json_path: str,
+    docx_path: str,
+    shot_dir: Optional[str] = None,
+    no_url_db: bool = False,
+    forbidden_terms: Optional[List[str]] = None,
+) -> tuple[bool, list[str]]:
+    """Universal polyglot gatekeeper verifying UAT JSON completeness, screenshot existence, freshness, and .docx privacy."""
+    import json
+    import zipfile
+    from pathlib import Path
+    from docx import Document
+
+    errors: list[str] = []
+    res_p = Path(results_json_path)
+    doc_p = Path(docx_path)
+
+    if not res_p.is_file():
+        return False, [f"Missing UAT results JSON: {res_p}"]
+    try:
+        data = json.loads(res_p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return False, [f"Invalid JSON in {res_p}: {exc}"]
+
+    routes = data.get("routes", data.get("menus", []))
+    workflows = data.get("workflows", [])
+    mobile = data.get("mobile", [])
+    if len(routes) == 0:
+        errors.append("0 route/menu checks executed")
+    if len(workflows) == 0:
+        errors.append("0 workflow steps executed")
+    if len(mobile) == 0:
+        errors.append("0 mobile (390x844) checks executed")
+
+    base_shot = Path(shot_dir) if shot_dir else res_p.parent / "uat_shots"
+    defect_shots = 0
+    for bucket in (routes, workflows, mobile):
+        for item in bucket:
+            shot = item.get("screenshot")
+            if shot:
+                sp = Path(shot) if os.path.isabs(shot) else base_shot / shot
+                if not sp.is_file():
+                    errors.append(f"Missing screenshot for '{item.get('name')}': {sp}")
+                elif sp.stat().st_size < 4096:
+                    errors.append(f"Screenshot too small/blank (<4KB) for '{item.get('name')}': {sp}")
+                elif item.get("status") in ("FAIL", "BLOCKED"):
+                    defect_shots += 1
+
+    if not doc_p.is_file():
+        errors.append(f"Missing .docx report: {doc_p}")
+    else:
+        if doc_p.stat().st_mtime < res_p.stat().st_mtime:
+            errors.append(f"Stale .docx report ({doc_p} older than {res_p})")
+        try:
+            doc = Document(str(doc_p))
+            if len(doc.tables) == 0:
+                errors.append(f".docx report has 0 formatted tables: {doc_p}")
+            with zipfile.ZipFile(doc_p, "r") as zf:
+                media = [n for n in zf.namelist() if n.startswith("word/media/")]
+            defect_count = sum(1 for b in (routes, workflows, mobile) for it in b if it.get("status") in ("FAIL", "BLOCKED"))
+            if len(media) == 0 and defect_count > 0:
+                errors.append(f".docx report has 0 embedded pictures despite {defect_count} FAIL/BLOCKED items")
+            elif defect_shots > 0 and len(media) < defect_shots:
+                errors.append(f".docx embeds {len(media)} picture(s) while {defect_shots} FAIL/BLOCKED item(s) reference screenshots")
+            if no_url_db or forbidden_terms:
+                errors.extend(docx_report.DocxReport.check_privacy_leaks(str(doc_p), no_url_db=no_url_db, forbidden_terms=forbidden_terms))
+        except Exception as exc:
+            errors.append(f"Corrupt or unreadable .docx ({doc_p}): {exc}")
+
+    return len(errors) == 0, errors

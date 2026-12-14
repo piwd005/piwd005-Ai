@@ -62,9 +62,40 @@ def super_web_capture(url: str, output: Optional[str] = None, viewport: str = "d
     return web_qa.super_web_capture(url, output=output, viewport=viewport, wait_ms=wait_ms, sync_playwright_fn=pw_fn)
 
 
-def super_web_audit(url: str, out_docx: Optional[str] = None, wait_ms: int = 2000, shot_dir: Optional[str] = None) -> str:
+def super_web_audit(
+    url: str,
+    out_docx: Optional[str] = None,
+    wait_ms: int = 2000,
+    shot_dir: Optional[str] = None,
+    no_url_db: bool = False,
+    issues_only: bool = False,
+) -> str:
     pw_fn = sync_playwright if PLAYWRIGHT_AVAILABLE else None
-    return web_qa.super_web_audit(url, out_docx=out_docx, wait_ms=wait_ms, shot_dir=shot_dir, sync_playwright_fn=pw_fn)
+    return web_qa.super_web_audit(
+        url,
+        out_docx=out_docx,
+        wait_ms=wait_ms,
+        shot_dir=shot_dir,
+        sync_playwright_fn=pw_fn,
+        no_url_db=no_url_db,
+        issues_only=issues_only,
+    )
+
+
+def super_uat_verify(
+    results_json_path: str,
+    docx_path: str,
+    shot_dir: Optional[str] = None,
+    no_url_db: bool = False,
+    forbidden_terms: Optional[list[str]] = None,
+) -> tuple[bool, list[str]]:
+    return web_qa.super_uat_verify(
+        results_json_path,
+        docx_path,
+        shot_dir=shot_dir,
+        no_url_db=no_url_db,
+        forbidden_terms=forbidden_terms,
+    )
 
 
 def super_api_test(url: str, method: str = "GET", headers: Optional[Dict[str, str]] = None, data: Optional[str] = None, allow_mutating: bool = False) -> str:
@@ -91,9 +122,24 @@ def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
     return design.super_test_gen(source_file, output_path=output_path)
 
 
-def super_audit_report(target_path: str = ".", out_docx: Optional[str] = None, url: Optional[str] = None, run_tests: bool = False) -> str:
+def super_audit_report(
+    target_path: str = ".",
+    out_docx: Optional[str] = None,
+    url: Optional[str] = None,
+    run_tests: bool = False,
+    no_url_db: bool = False,
+    issues_only: bool = False,
+) -> str:
     pw_fn = sync_playwright if PLAYWRIGHT_AVAILABLE else None
-    return design.super_audit_report(target_path=target_path, out_docx=out_docx, url=url, run_tests=run_tests, sync_playwright_fn=pw_fn)
+    return design.super_audit_report(
+        target_path=target_path,
+        out_docx=out_docx,
+        url=url,
+        run_tests=run_tests,
+        sync_playwright_fn=pw_fn,
+        no_url_db=no_url_db,
+        issues_only=issues_only,
+    )
 
 
 def super_discover(target_path: str = ".") -> str:

@@ -48,3 +48,11 @@ Never stop at a single happy-path form submit:
 6. **Browser Refresh (`F5`) & URL Hygiene**: Run `page.reload()` on every created/opened detail view, custom client action, or editor to verify active IDs/state persist via URL query/path params + `sessionStorage` fallback (zero blank screens or `"Failed to load"` errors) and URLs never accumulate duplicated route segments.
 7. **Inner-Container & Control Clipping Check**: Beyond root `documentElement.scrollWidth`, assert sidebars/headers/cards/modals have `scrollWidth <= clientWidth + 2` and zero clipped child buttons (`childRect.right <= parentRect.right + 2`), and verify `⋮` / action popovers are not clipped by parent `overflow: hidden`.
 8. **Zero Silent Skipping & Full Post-Fix Regression**: When asked to fix all issues and reference parity gaps, never silently omit documented gaps; compare icon semantics, button labels, and layout side-by-side via `view_file`, and re-run the full E2E suite after final edits.
+
+---
+
+## 5. Reusable Polyglot UAT Helper & `.docx` Verification Gate
+
+- Import `UniversalUATSession` (`scripts/universal_playwright_helper.py`) for any web stack (React/Next.js, Laravel, CodeIgniter, FastAPI, Django) to get automatic `pageerror`/`console.error`/`http_5xx` traps, `check_container_clipping()`, `assert_reload_persists()`, and `verify_download_dynamic()`.
+- Build executive `.docx` reports using `DocxReport` (`piwd005_core.docx_report`) with `add_verdict_banner()`, reporting date in title/filename, and issue-only `add_evidence()` screenshots inspected 1-to-1 via `view_file`.
+- Run `super-dev uat-verify <results.json> <report.docx> [--no-url-db] [--forbid <db>]` before finishing.
