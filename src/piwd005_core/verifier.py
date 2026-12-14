@@ -374,12 +374,24 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
                 status = "PASS" if tr.returncode == 0 else "FAIL"
                 if tr.returncode != 0:
                     failed = True
+                else:
+                    try:
+                        from . import memory as _mem
+                        _mem.record_execution_attestation(" ".join(cmd), 0, project_path=root, output_excerpt=(tr.stdout or "")[-400:], tool_name="super_verify_test")
+                    except Exception:
+                        pass
                 tail = (tr.stdout + "\n" + tr.stderr).strip().splitlines()[-6:]
                 lines.append(f"\n[5] Native Test ({' '.join(cmd)} | {mode_lbl}): {status}\n" + "\n".join(f"   {ln}" for ln in tail))
             except Exception as exc:
                 failed = True
                 lines.append(f"\n[5] Native Test ({' '.join(cmd)} | {mode_lbl}): ERROR ({security.redact_secrets(str(exc))})")
 
+    if not failed:
+        try:
+            from . import memory as _mem
+            _mem.record_execution_attestation(f"super-dev verify {root} --run-tests={run_tests}", 0, project_path=root, output_excerpt="OVERALL VERIFY VERDICT: PASS", tool_name="super_verify")
+        except Exception:
+            pass
     lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
     lines.append("==================================================")
     return "\n".join(lines)

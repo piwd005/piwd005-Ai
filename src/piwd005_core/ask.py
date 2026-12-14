@@ -12,13 +12,14 @@ def build_grounded_prompt(question: str, target_path: str = ".") -> Dict[str, An
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     root = target_or_err if ok_t else os.path.abspath(".")
     intel = intelligence.analyze_project_intelligence(root)
+    code_ctx = intelligence.extract_relevant_code_context(root, question, intel=intel)
     route_info = json.loads(router.route_task(question, root, limit=5))
     brief = json.loads(memory.memory_project_brief(root, limit=8))
     mem_hits = json.loads(memory.memory_search(question, limit=6))
 
     system_prompt = (
         "You are Piwd005-Ai, a principal polyglot software engineer. "
-        "Answer accurately using the supplied project context, global user preferences, and verified engineering memories. "
+        "Answer accurately using the supplied project context, source-code excerpts, symbol definitions, global user preferences, and verified engineering memories. "
         "Never invent unseen files, symbols, or test results."
     )
     ctx_sections = [
@@ -30,6 +31,19 @@ def build_grounded_prompt(question: str, target_path: str = ".") -> Dict[str, An
         f"Sample Endpoints: {', '.join(intel.get('api_endpoints', [])[:10]) or 'None'}",
         f"Sample DB Models: {', '.join(intel.get('db_models', [])[:10]) or 'None'}",
     ]
+    matched_syms = code_ctx.get("matched_symbols", [])
+    if matched_syms:
+        ctx_sections.append("Matched Symbols:\n" + "\n".join(f"- {s}" for s in matched_syms[:15]))
+    matched_deps = code_ctx.get("matched_dependencies", {})
+    if matched_deps:
+        ctx_sections.append("Relevant File Dependencies:\n" + "\n".join(f"- {fn}: {', '.join(deps)}" for fn, deps in matched_deps.items()))
+    excerpts = code_ctx.get("excerpts", [])
+    if excerpts:
+        blocks = [
+            f"[{ex['file']}:L{ex['start_line']}-L{ex['end_line']}]\n{ex['code']}"
+            for ex in excerpts
+        ]
+        ctx_sections.append("Relevant Source Code Excerpts:\n" + "\n\n".join(blocks))
     prefs = brief.get("global_preferences", [])
     if prefs:
         ctx_sections.append("Global Preferences:\n" + "\n".join(f"- {p['title']}: {p['content'][:220]}" for p in prefs[:5]))
@@ -49,6 +63,9 @@ def build_grounded_prompt(question: str, target_path: str = ".") -> Dict[str, An
         "global_preferences_count": len(prefs),
         "project_memories_count": len(proj_mems),
         "semantic_matches_count": len(hits),
+        "matched_symbols_count": len(matched_syms),
+        "code_excerpts_count": len(excerpts),
+        "matched_files": [ex["file"] for ex in excerpts],
         "recommended_skills": [s["skill"] for s in route_info.get("recommended_skills", [])],
     }
 
@@ -89,6 +106,9 @@ def super_ask(
                     "global_preferences_count": grounded["global_preferences_count"],
                     "project_memories_count": grounded["project_memories_count"],
                     "semantic_matches_count": grounded["semantic_matches_count"],
+                    "matched_symbols_count": grounded["matched_symbols_count"],
+                    "code_excerpts_count": grounded["code_excerpts_count"],
+                    "matched_files": grounded["matched_files"],
                 },
                 "prompt_preview": grounded["prompt"],
                 "routing_plan": plan,
@@ -115,6 +135,9 @@ def super_ask(
                 "global_preferences_count": grounded["global_preferences_count"],
                 "project_memories_count": grounded["project_memories_count"],
                 "semantic_matches_count": grounded["semantic_matches_count"],
+                "matched_symbols_count": grounded["matched_symbols_count"],
+                "code_excerpts_count": grounded["code_excerpts_count"],
+                "matched_files": grounded["matched_files"],
             },
         },
         indent=2,

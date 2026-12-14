@@ -191,9 +191,15 @@ class V060LegendaryTests(unittest.TestCase):
                 weak = memory.memory_save("Fix", "Details", kind="fix", provenance="abcdef", verified=True)
                 self.assertIn("Safety Block", weak)
 
-                # Two repos both named 'backend' must NOT collide
-                memory.memory_record_fix("ClientA fix", "Use keyset pagination in ClientA", project_path=proj_a, evidence="pytest -q -> 4 passed")
-                memory.memory_record_fix("ClientB fix", "Use Redis lock in ClientB", project_path=proj_b, evidence="pytest -q -> 3 passed")
+                # Unattested memory_record_fix must save as 'claimed', NEVER 'verified'
+                rec_a = json.loads(memory.memory_record_fix("ClientA fix", "Use keyset pagination in ClientA", project_path=proj_a, evidence="pytest -q -> 4 passed"))
+                self.assertEqual(rec_a["verification_status"], "claimed")
+                # Real super_verify pass records an attestation so subsequent fix record is 'verified'
+                (Path(proj_b) / "lock_helper.py").write_text("def paginate_orders(cursor_id: int) -> list:\n    return [cursor_id + 1]\n", encoding="utf-8")
+                ver_b = verifier.super_verify(proj_b, run_tests=False)
+                self.assertIn("OVERALL VERIFY VERDICT: PASS", ver_b)
+                rec_b = json.loads(memory.memory_record_fix("ClientB fix", "Use Redis lock in ClientB", project_path=proj_b, evidence="super-dev verify -> PASS"))
+                self.assertEqual(rec_b["verification_status"], "verified")
                 brief_a = json.loads(memory.memory_project_brief(proj_a))
                 brief_b = json.loads(memory.memory_project_brief(proj_b))
                 self.assertEqual([m["title"] for m in brief_a["project_memories"]], ["ClientA fix"])
@@ -219,12 +225,36 @@ class V060LegendaryTests(unittest.TestCase):
                 self.assertNotIn(old["id"], active_ids)
                 self.assertIn(sup["new_id"], active_ids)
 
-                # super_ask dry_run builds grounded context with preferences & memories
+                # super_ask dry_run builds grounded context with preferences, memories, AND actual source code excerpts
+                (Path(proj_a) / "orders.py").write_text("def paginate_orders(last_id: int) -> str:\n    return f'WHERE id > {last_id}'\n", encoding="utf-8")
                 memory.memory_save("Prefer concise diffs", "Keep changes minimal", kind="preference", scope="global")
-                ans = json.loads(ask.super_ask("How should we paginate orders?", target_path=proj_a, dry_run=True))
+                ans = json.loads(ask.super_ask("How does paginate_orders paginate orders?", target_path=proj_a, dry_run=True))
                 self.assertEqual(ans["status"], "grounded_context_only")
                 self.assertGreaterEqual(ans["grounded"]["global_preferences_count"], 1)
                 self.assertGreaterEqual(ans["grounded"]["project_memories_count"], 1)
+                self.assertGreaterEqual(ans["grounded"]["code_excerpts_count"], 1)
+                self.assertIn("orders.py", ans["grounded"]["matched_files"])
+                self.assertIn("def paginate_orders", ans["prompt_preview"])
+
+                # Installer uninstall must preserve surrounding user formatting byte-for-byte
+                fake_home = Path(td) / "fake_home"
+                (fake_home / ".claude").mkdir(parents=True)
+                (fake_home / ".codex").mkdir(parents=True)
+                orig_claude = "# My Rules\n\nParagraph 1.\n\n\n# Another Section\nKeep spacing.\n"
+                (fake_home / ".claude" / "CLAUDE.md").write_text(
+                    orig_claude + "\n<!-- BEGIN PIWD005-AI RULES -->\nmanaged\n<!-- END PIWD005-AI RULES -->\n",
+                    encoding="utf-8",
+                )
+                orig_toml = "[model]\nprovider = \"openai\"\n\n# User comment\n"
+                (fake_home / ".codex" / "config.toml").write_text(
+                    orig_toml + "\n# BEGIN PIWD005-AI MCP\n[mcp_servers.super-dev]\n# END PIWD005-AI MCP\n",
+                    encoding="utf-8",
+                )
+                with mock.patch.dict(os.environ, {"HOME": str(fake_home)}):
+                    un_res = subprocess.run(["bash", str(REPO_ROOT / "install.sh"), "--uninstall"], capture_output=True, text=True, check=True)
+                self.assertIn("uninstalled cleanly", un_res.stdout)
+                self.assertEqual((fake_home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"), orig_claude)
+                self.assertEqual((fake_home / ".codex" / "config.toml").read_text(encoding="utf-8"), orig_toml)
 
     def test_api_404_fail_design_scaffold_no_overwrite_and_test_gen_no_assert_true(self):
         with mock.patch.object(security, "safe_http_request", return_value=(404, {}, '{"detail":"not found"}')):

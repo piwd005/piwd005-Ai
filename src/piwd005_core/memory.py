@@ -16,7 +16,7 @@ from piwd005_core import security
 
 VALID_KINDS = ("preference", "architecture", "decision", "fix", "regression", "runbook", "doc", "suggestion", "note")
 VALID_LIFECYCLES = ("active", "superseded", "deprecated")
-VALID_VERIFICATION = ("unverified", "verified")
+VALID_VERIFICATION = ("unverified", "claimed", "verified")
 
 _CONCEPT_CLUSTERS: Tuple[Tuple[str, ...], ...] = (
     ("auth", "authentication", "login", "jwt", "oauth", "oauth2", "session", "rbac", "permission", "token"),
@@ -119,6 +119,20 @@ def open_db(db_path: Optional[str] = None):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_scope_kind ON memories(scope, kind);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(verification_status, lifecycle);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_updated ON memories(updated_at DESC);")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS execution_attestations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope TEXT NOT NULL,
+                project_root TEXT NOT NULL DEFAULT '',
+                command TEXT NOT NULL,
+                exit_code INTEGER NOT NULL,
+                output_hash TEXT NOT NULL,
+                output_excerpt TEXT NOT NULL DEFAULT '',
+                tool_name TEXT NOT NULL DEFAULT '',
+                attested_at TEXT NOT NULL
+            );
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_attest_scope ON execution_attestations(scope, exit_code, attested_at DESC);")
         has_fts = False
         try:
             conn.execute("""
@@ -170,6 +184,71 @@ def _cosine_sim(a: Counter, b: Counter) -> float:
     return dot / (na * nb)
 
 
+def record_execution_attestation(
+    command: str,
+    exit_code: int,
+    project_path: str = ".",
+    output_excerpt: str = "",
+    tool_name: str = "",
+) -> dict:
+    """Record an independent execution result into memory.db for verifiable memory promotion."""
+    clean_cmd = security.redact_secrets((command or "").strip())[:300]
+    clean_out = security.redact_secrets((output_excerpt or "").strip())[:1000]
+    clean_root = os.path.realpath(os.path.abspath(project_path)) if (project_path or "").strip() else ""
+    scope = project_scope_for(clean_root) if clean_root else "global"
+    out_hash = hashlib.sha256(f"{clean_cmd}\n{exit_code}\n{clean_out}".encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    with open_db() as (conn, _):
+        cur = conn.execute(
+            """
+            INSERT INTO execution_attestations (scope, project_root, command, exit_code, output_hash, output_excerpt, tool_name, attested_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (scope, clean_root, clean_cmd, int(exit_code), out_hash, clean_out, (tool_name or "")[:80], now),
+        )
+        att_id = int(cur.lastrowid)
+        conn.commit()
+    return {
+        "id": att_id,
+        "scope": scope,
+        "command": clean_cmd,
+        "exit_code": int(exit_code),
+        "output_hash": out_hash,
+        "attested_at": now,
+    }
+
+
+def _has_matching_attestation(evidence: str, project_root: str = "", scope: str = "") -> Optional[dict]:
+    """Check execution_attestations (and audit.jsonl) for an actual exit_code == 0 run matching this evidence/project."""
+    ev_low = (evidence or "").lower()
+    ev_tokens = {tok for tok in re.findall(r"[a-z0-9_./-]{3,}", ev_low) if tok not in ("passed", "pass", "exit", "verified_by", "files")}
+    clean_root = os.path.realpath(os.path.abspath(project_root)) if (project_root or "").strip() else ""
+    with open_db() as (conn, _):
+        rows = conn.execute(
+            "SELECT id, scope, project_root, command, tool_name, output_hash, attested_at FROM execution_attestations WHERE exit_code = 0 ORDER BY id DESC LIMIT 100"
+        ).fetchall()
+    for row in rows:
+        r_scope = row["scope"] or ""
+        r_root = row["project_root"] or ""
+        scope_match = bool(
+            (clean_root and r_root and clean_root == r_root)
+            or (scope and scope != "global" and r_scope == scope)
+        )
+        cmd_blob = f"{row['command']} {row['tool_name']}".lower()
+        cmd_tokens = set(re.findall(r"[a-z0-9_./-]{3,}", cmd_blob))
+        overlap = ev_tokens & cmd_tokens
+        if (scope_match and (overlap or "super" in cmd_blob or "test" in cmd_blob)) or len(overlap) >= 2 or (
+            any(tok in cmd_blob for tok in ev_tokens if "/" in tok or "." in tok or "pytest" in tok or "unittest" in tok or "ruff" in tok or "go" == tok)
+        ):
+            return {
+                "id": int(row["id"]),
+                "command": row["command"],
+                "output_hash": row["output_hash"],
+                "attested_at": row["attested_at"],
+            }
+    return None
+
+
 def memory_save(
     title: str,
     content: str,
@@ -181,8 +260,9 @@ def memory_save(
     verified: bool = False,
     project_root: str = "",
     tool_attested: bool = False,
+    unverified_status: str = "unverified",
 ) -> str:
-    """Save a structured memory entry with provenance, confidence, and strict verification guard."""
+    """Save a structured memory entry with provenance, confidence, and independent attestation guard."""
     eff_kind = (kind or "note").strip().lower()
     if eff_kind not in VALID_KINDS:
         return f"Error: Invalid memory kind '{kind}'. Allowed: {', '.join(VALID_KINDS)}."
@@ -200,15 +280,23 @@ def memory_save(
         if eff_kind == "suggestion":
             return (
                 "Safety Block: Cannot mark an unverified suggestion as 'verified'. "
-                "Save it as unverified first and call memory_promote_verified() with concrete test/command evidence."
+                "Save it as unverified first and call memory_promote_verified() with attested execution evidence."
             )
         ok_ev, ev_msg = _validate_evidence(clean_prov)
         if not ok_ev:
             return f"Safety Block: {ev_msg}"
+        attestation = _has_matching_attestation(clean_prov, clean_root, clean_scope) if not tool_attested else None
+        if not tool_attested and not attestation:
+            return (
+                "Safety Block: Refusing 'verified' without independent execution attestation. "
+                "Run super-dev verify / test runner (or record_execution_attestation) before marking verified."
+            )
         ver_status = "verified"
-        ev_type = "tool_attested" if tool_attested else "user_supplied"
+        ev_type = "tool_attested"
+        if attestation and f"attest#{attestation['id']}" not in clean_prov:
+            clean_prov = f"{clean_prov} | attest#{attestation['id']}".strip(" |")[:400]
     else:
-        ver_status = "unverified"
+        ver_status = unverified_status if unverified_status in ("unverified", "claimed") else "unverified"
         ev_type = "tool_attested" if (tool_attested and clean_prov) else ("user_supplied" if clean_prov else "none")
 
     now = datetime.now(timezone.utc).isoformat()
@@ -245,7 +333,7 @@ def memory_save(
 
 
 def memory_promote_verified(memory_id: int, evidence: str, confidence: float = 0.95, tool_attested: bool = False) -> str:
-    """Promote an active memory to 'verified' only when concrete verification evidence is supplied."""
+    """Promote an active memory to 'verified' only when concrete evidence AND independent execution attestation exist."""
     clean_ev = security.redact_secrets((evidence or "").strip())[:500]
     ok_ev, ev_msg = _validate_evidence(clean_ev)
     if not ok_ev:
@@ -253,14 +341,21 @@ def memory_promote_verified(memory_id: int, evidence: str, confidence: float = 0
     mid = int(memory_id)
     now = datetime.now(timezone.utc).isoformat()
     conf = max(0.5, min(1.0, float(confidence)))
-    ev_type = "tool_attested" if tool_attested else "user_supplied"
     with open_db() as (conn, _):
-        row = conn.execute("SELECT id, kind, provenance FROM memories WHERE id = ?", (mid,)).fetchone()
+        row = conn.execute("SELECT id, kind, scope, project_root, provenance FROM memories WHERE id = ?", (mid,)).fetchone()
         if not row:
             return json.dumps({"status": "not_found", "id": mid})
         if row["kind"] == "suggestion":
             return "Safety Block: Change kind from 'suggestion' (or store a verified fix/decision) before promoting."
-        new_prov = f"{row['provenance']} | verified_by: {clean_ev}".strip(" |")
+        attestation = None if tool_attested else _has_matching_attestation(clean_ev, row["project_root"] or "", row["scope"] or "")
+        if not tool_attested and not attestation:
+            return (
+                "Safety Block: Refusing promotion to 'verified' — no independent execution attestation found "
+                "for this evidence. Run the verification command via super-dev verify / test runner first."
+            )
+        ev_type = "tool_attested"
+        att_tag = f" | attest#{attestation['id']}" if attestation else ""
+        new_prov = f"{row['provenance']} | verified_by: {clean_ev}{att_tag}".strip(" |")
         conn.execute(
             "UPDATE memories SET verification_status = 'verified', evidence_type = ?, confidence = ?, provenance = ?, updated_at = ? WHERE id = ?",
             (ev_type, conf, new_prov[:400], now, mid),
@@ -354,6 +449,7 @@ def memory_record_fix(
         prov_parts.append(evidence.strip())
     prov = " | ".join(prov_parts)
     ok_ev, _ = _validate_evidence(prov)
+    attested = bool(tool_attested or (ok_ev and _has_matching_attestation(prov, project_path, scope)))
     return memory_save(
         title=title,
         content=content,
@@ -361,10 +457,11 @@ def memory_record_fix(
         scope=scope,
         tags=tags,
         provenance=prov,
-        confidence=0.9 if ok_ev else 0.7,
-        verified=ok_ev,
+        confidence=0.95 if attested else (0.75 if ok_ev else 0.65),
+        verified=attested,
         project_root=project_path,
-        tool_attested=tool_attested,
+        tool_attested=attested,
+        unverified_status="claimed" if (ok_ev and not attested) else "unverified",
     )
 
 

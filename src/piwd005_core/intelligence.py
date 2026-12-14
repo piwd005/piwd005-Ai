@@ -6,7 +6,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from piwd005_core import security
 
@@ -340,4 +340,146 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
         "symbol_index": symbols[:80],
         "dependency_graph": dict(list(dep_graph.items())[:40]),
         "security_boundaries": sorted(set(security_boundaries))[:30],
+    }
+
+
+def extract_relevant_code_context(
+    target_path: str,
+    question: str,
+    intel: Optional[Dict[str, Any]] = None,
+    max_files: int = 4,
+    max_chars: int = 7000,
+) -> Dict[str, Any]:
+    """Retrieve symbol-level implementation blocks and source-code excerpts relevant to a question."""
+    ok_t, target_or_err = security.validate_dir_or_file(target_path)
+    if not ok_t:
+        return {"matched_symbols": [], "matched_dependencies": {}, "excerpts": []}
+    root = target_or_err
+
+    stop_words = {
+        "the", "and", "for", "with", "that", "this", "from", "how", "what", "why", "when", "where",
+        "does", "should", "could", "would", "can", "into", "about", "there", "which", "have", "has",
+    }
+    raw_tokens = re.findall(r"[A-Za-z0-9_]{2,}", question or "")
+    q_tokens: set[str] = set()
+    for tok in raw_tokens:
+        low = tok.lower()
+        if low not in stop_words:
+            q_tokens.add(low)
+        for sub in re.split(r"[_]|(?<=[a-z])(?=[A-Z])", tok):
+            sl = sub.lower()
+            if len(sl) >= 3 and sl not in stop_words:
+                q_tokens.add(sl)
+
+    if intel is None:
+        intel = analyze_project_intelligence(root)
+
+    matched_symbols = [
+        sym for sym in intel.get("symbol_index", [])
+        if any(t in sym.lower() for t in q_tokens)
+    ][:20]
+
+    scored_files: List[tuple[int, str, str, str]] = []
+    if os.path.isfile(root):
+        candidates = [(os.path.basename(root), root)]
+    else:
+        candidates = []
+        for cur, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+            for fn in sorted(files):
+                if fn.endswith(_CODE_EXTS):
+                    full = os.path.join(cur, fn)
+                    candidates.append((os.path.relpath(full, root), full))
+                if len(candidates) >= 300:
+                    break
+            if len(candidates) >= 300:
+                break
+
+    for rel, full in candidates:
+        ok_r, _ = security.validate_read_path(full)
+        if not ok_r:
+            continue
+        try:
+            st = os.stat(full)
+            if st.st_size > 250_000:
+                continue
+            txt = Path(full).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel_low = rel.lower()
+        txt_low = txt.lower()
+        score = 0
+        for tok in q_tokens:
+            if tok in rel_low:
+                score += 6
+            hits = txt_low.count(tok)
+            if hits:
+                score += min(hits, 5) * 2
+        if any(sym.startswith(f"{rel}:") for sym in matched_symbols):
+            score += 5
+        if score > 0:
+            scored_files.append((score, rel, full, txt))
+
+    scored_files.sort(key=lambda item: (-item[0], item[1]))
+    excerpts: List[Dict[str, Any]] = []
+    matched_deps: Dict[str, List[str]] = {}
+    dep_graph = intel.get("dependency_graph", {})
+    used_chars = 0
+
+    for score, rel, _full, txt in scored_files[:max_files]:
+        if used_chars >= max_chars:
+            break
+        lines = txt.splitlines()
+        start_line, end_line = 1, min(len(lines), 45)
+        best_span = None
+
+        if rel.endswith(".py"):
+            try:
+                tree = ast.parse(txt)
+                best_node_score = -1
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        s_ln = node.lineno
+                        e_ln = getattr(node, "end_lineno", min(len(lines), s_ln + 35))
+                        block = "\n".join(lines[s_ln - 1 : e_ln]).lower()
+                        n_score = sum(3 if tok in node.name.lower() else (1 if tok in block else 0) for tok in q_tokens)
+                        if n_score > best_node_score:
+                            best_node_score = n_score
+                            best_span = (s_ln, min(e_ln, s_ln + 45))
+            except SyntaxError:
+                best_span = None
+
+        if best_span is None:
+            best_ln = 1
+            best_lscore = -1
+            for idx, ln in enumerate(lines, start=1):
+                l_low = ln.lower()
+                lscore = sum(1 for tok in q_tokens if tok in l_low)
+                if lscore > best_lscore:
+                    best_lscore = lscore
+                    best_ln = idx
+            start_line = max(1, best_ln - 8)
+            end_line = min(len(lines), best_ln + 28)
+        else:
+            start_line, end_line = best_span
+
+        numbered = [f"{ln_no}: {lines[ln_no - 1]}" for ln_no in range(start_line, end_line + 1)]
+        snippet = security.redact_secrets("\n".join(numbered))
+        if len(snippet) > (max_chars - used_chars):
+            snippet = snippet[: max(200, max_chars - used_chars)] + "\n... [truncated]"
+        used_chars += len(snippet)
+        excerpts.append({
+            "file": rel,
+            "start_line": start_line,
+            "end_line": end_line,
+            "score": score,
+            "code": snippet,
+        })
+        if rel in dep_graph:
+            matched_deps[rel] = dep_graph[rel][:15]
+
+    return {
+        "matched_symbols": matched_symbols,
+        "matched_dependencies": matched_deps,
+        "excerpts": excerpts,
     }

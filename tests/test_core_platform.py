@@ -90,12 +90,17 @@ class CorePlatformTests(unittest.TestCase):
                 )
                 self.assertEqual(saved["verification_status"], "unverified")
 
-                # Empty evidence cannot promote
+                # Empty or unattested text-only evidence cannot promote to verified
                 bad_prom = memory.memory_promote_verified(saved["id"], "ok")
                 self.assertIn("Safety Block", bad_prom)
+                unattested_prom = memory.memory_promote_verified(saved["id"], "pytest tests/test_lock.py -> 5 passed")
+                self.assertIn("Safety Block", unattested_prom)
 
+                # Once an actual passing execution attestation is recorded, promotion succeeds
+                memory.record_execution_attestation("pytest tests/test_lock.py", exit_code=0, output_excerpt="5 passed", tool_name="pytest")
                 good_prom = json.loads(memory.memory_promote_verified(saved["id"], "pytest tests/test_lock.py -> 5 passed"))
                 self.assertEqual(good_prom["verification_status"], "verified")
+                self.assertEqual(good_prom["evidence_type"], "tool_attested")
 
                 res = json.loads(memory.memory_search("deadlocks", scope="erp_core"))
                 self.assertEqual(res["count"], 1)

@@ -110,25 +110,49 @@ if [ "$UNINSTALL" -eq 1 ]; then
         fi
     done
     python3 - <<'PYEOF'
-import json, os, re, tempfile
+import json, os, tempfile
+
+def strip_managed_block(text: str, begin_marker: str, end_marker: str) -> str:
+    lines = text.splitlines(keepends=True)
+    out = []
+    in_block = False
+    removed = False
+    for line in lines:
+        s = line.strip()
+        if not in_block and s == begin_marker:
+            in_block = True
+            removed = True
+            if out and out[-1].strip() == "" and len(out) >= 2 and out[-2].strip() != "":
+                out.pop()
+            continue
+        if in_block:
+            if s == end_marker:
+                in_block = False
+            continue
+        out.append(line)
+    if not removed:
+        return text
+    while out and out[-1].strip() == "" and (len(out) == 1 or out[-2].strip() == ""):
+        out.pop()
+    return "".join(out)
 
 for path_rel in ("~/.claude/CLAUDE.md", "~/.codex/AGENTS.md"):
     p = os.path.expanduser(path_rel)
     if os.path.isfile(p):
         txt = open(p, "r", encoding="utf-8").read()
-        cleaned = re.sub(r"\n?<!-- BEGIN PIWD005-AI RULES -->\n.*?<!-- END PIWD005-AI RULES -->\n?", "\n", txt, flags=re.DOTALL).strip()
+        cleaned = strip_managed_block(txt, "<!-- BEGIN PIWD005-AI RULES -->", "<!-- END PIWD005-AI RULES -->")
         fd, tmp = tempfile.mkstemp(prefix=".piwd_un_", dir=os.path.dirname(p))
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write((cleaned + "\n") if cleaned else "")
+            f.write(cleaned)
         os.replace(tmp, p)
 
 codex_cfg = os.path.expanduser("~/.codex/config.toml")
 if os.path.isfile(codex_cfg):
     txt = open(codex_cfg, "r", encoding="utf-8").read()
-    cleaned = re.sub(r"\n?# BEGIN PIWD005-AI MCP\n.*?# END PIWD005-AI MCP\n?", "\n", txt, flags=re.DOTALL).strip()
+    cleaned = strip_managed_block(txt, "# BEGIN PIWD005-AI MCP", "# END PIWD005-AI MCP")
     fd, tmp = tempfile.mkstemp(prefix=".piwd_un_", dir=os.path.dirname(codex_cfg))
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write((cleaned + "\n") if cleaned else "")
+        f.write(cleaned)
     os.replace(tmp, codex_cfg)
 
 for jpath in (os.path.expanduser("~/.gemini/config/mcp_config.json"), os.path.expanduser("~/.claude.json")):
@@ -525,14 +549,34 @@ with os.fdopen(fd, 'w', encoding='utf-8') as f:
     os.fsync(f.fileno())
 os.replace(tmp, claude_cfg)
 
+def _strip_block(text, begin_m, end_m):
+    lines = text.splitlines(keepends=True)
+    out, in_blk, removed = [], False, False
+    for ln in lines:
+        s = ln.strip()
+        if not in_blk and s == begin_m:
+            in_blk, removed = True, True
+            if out and out[-1].strip() == '' and len(out) >= 2 and out[-2].strip() != '':
+                out.pop()
+            continue
+        if in_blk:
+            if s == end_m:
+                in_blk = False
+            continue
+        out.append(ln)
+    if not removed:
+        return text
+    while out and out[-1].strip() == '' and (len(out) == 1 or out[-2].strip() == ''):
+        out.pop()
+    return ''.join(out)
+
 codex_cfg = os.path.expanduser('~/.codex/config.toml')
 os.makedirs(os.path.dirname(codex_cfg), exist_ok=True)
 existing_toml = ''
 if os.path.exists(codex_cfg):
     with open(codex_cfg, 'r', encoding='utf-8') as f:
         existing_toml = f.read()
-marker_re = re.compile(r'\n?# BEGIN PIWD005-AI MCP\n.*?# END PIWD005-AI MCP\n?', re.DOTALL)
-cleaned = marker_re.sub('\n', existing_toml).rstrip()
+cleaned = _strip_block(existing_toml, '# BEGIN PIWD005-AI MCP', '# END PIWD005-AI MCP')
 block_lines = ['# BEGIN PIWD005-AI MCP']
 if pack in ('odoo', 'all'):
     block_lines += ['[mcp_servers.odoo-dev]', f'command = {json.dumps(py_exec)}', f'args = [{json.dumps(odoo_srv)}]', '']
@@ -543,10 +587,11 @@ block_lines += [
 ]
 block = '\n'.join(block_lines)
 if '[mcp_servers.super-dev]' in cleaned or '[mcp_servers.memory-dev]' in cleaned:
-    new_toml = cleaned + '\n'
+    new_toml = cleaned if cleaned.endswith('\n') or not cleaned else cleaned + '\n'
     print('ℹ Preserved existing unmanaged [mcp_servers.*] entries in ~/.codex/config.toml.')
 else:
-    new_toml = (cleaned + '\n\n' + block) if cleaned else block
+    sep = '' if (not cleaned or cleaned.endswith('\n\n')) else ('\n' if cleaned.endswith('\n') else '\n\n')
+    new_toml = (cleaned + sep + block) if cleaned else block
 fd2, tmp2 = tempfile.mkstemp(prefix='.codex_toml_', dir=os.path.dirname(codex_cfg))
 with os.fdopen(fd2, 'w', encoding='utf-8') as f:
     f.write(new_toml)
@@ -584,18 +629,39 @@ os.replace(tmp2, codex_cfg)
 
         # Use managed markers in ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md so personal user rules are preserved
         PIWD_AGENTS_SRC="$SCRIPT_DIR/AGENTS.md" "$VENV_PY" -c "
-import os, re, tempfile
+import os, tempfile
+
+def _strip_block(text, begin_m, end_m):
+    lines = text.splitlines(keepends=True)
+    out, in_blk, removed = [], False, False
+    for ln in lines:
+        s = ln.strip()
+        if not in_blk and s == begin_m:
+            in_blk, removed = True, True
+            if out and out[-1].strip() == '' and len(out) >= 2 and out[-2].strip() != '':
+                out.pop()
+            continue
+        if in_blk:
+            if s == end_m:
+                in_blk = False
+            continue
+        out.append(ln)
+    if not removed:
+        return text
+    while out and out[-1].strip() == '' and (len(out) == 1 or out[-2].strip() == ''):
+        out.pop()
+    return ''.join(out)
 
 src_txt = open(os.environ['PIWD_AGENTS_SRC'], 'r', encoding='utf-8').read().rstrip()
 managed = '<!-- BEGIN PIWD005-AI RULES -->\n' + src_txt + '\n<!-- END PIWD005-AI RULES -->\n'
-pat = re.compile(r'\n?<!-- BEGIN PIWD005-AI RULES -->\n.*?<!-- END PIWD005-AI RULES -->\n?', re.DOTALL)
 
 for rel in ('~/.codex/AGENTS.md', '~/.claude/CLAUDE.md'):
     dst = os.path.expanduser(rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     cur = open(dst, 'r', encoding='utf-8').read() if os.path.isfile(dst) else ''
-    cleaned = pat.sub('\n', cur).rstrip()
-    out = (cleaned + '\n\n' + managed) if cleaned else managed
+    cleaned = _strip_block(cur, '<!-- BEGIN PIWD005-AI RULES -->', '<!-- END PIWD005-AI RULES -->')
+    sep = '' if (not cleaned or cleaned.endswith('\n\n')) else ('\n' if cleaned.endswith('\n') else '\n\n')
+    out = (cleaned + sep + managed) if cleaned else managed
     fd, tmp = tempfile.mkstemp(prefix='.piwd_rules_', dir=os.path.dirname(dst))
     with os.fdopen(fd, 'w', encoding='utf-8') as f:
         f.write(out)
