@@ -58,9 +58,12 @@ class _FakeResponse:
 
 
 class _FakePage:
-    def __init__(self, *, overflow=False, body_height=800, body_text="Hello App", crash=False, a11y_ok=True, url="http://localhost:8069"):
+    def __init__(self, *, overflow=False, clipped=0, reload_blank=False, body_height=800, body_text="Hello App", crash=False, a11y_ok=True, url="http://localhost:8069"):
         self.url = url
         self._overflow = overflow
+        self._clipped = clipped
+        self._reload_blank = reload_blank
+        self._reloaded = False
         self._body_height = body_height
         self._body_text = body_text
         self._crash = crash
@@ -76,6 +79,10 @@ class _FakePage:
         for fn in self._handlers.get("response", []):
             fn(resp)
         return resp
+
+    def reload(self, **_kwargs):
+        self._reloaded = True
+        return _FakeResponse(200, self.url)
 
     def wait_for_timeout(self, _ms):
         return None
@@ -100,12 +107,14 @@ class _FakePage:
             if self._a11y_ok:
                 return {"imgsNoAlt": 0, "emptyBtns": 0, "hasLang": True, "hasTitle": True}
             return {"imgsNoAlt": 2, "emptyBtns": 1, "hasLang": False, "hasTitle": False}
+        if "getBoundingClientRect" in script:
+            return self._clipped
         if "scrollWidth" in script:
             return self._overflow
         if "scrollHeight" in script:
-            return self._body_height
+            return 0 if (self._reloaded and self._reload_blank) else self._body_height
         if "innerText" in script:
-            return self._body_text
+            return "" if (self._reloaded and self._reload_blank) else self._body_text
         return None
 
     def screenshot(self, path, **_kwargs):
@@ -278,6 +287,13 @@ class McpAndEngineTests(unittest.TestCase):
                 audit_fail = super_engine.super_web_audit("http://localhost:3000", wait_ms=0, shot_dir=shot_dir)
                 self.assertIn("VERDICT: FAIL", audit_fail)
                 self.assertIn("Images missing alt", audit_fail)
+
+            reload_fail_page = _FakePage(overflow=False, clipped=1, reload_blank=True, body_height=900, a11y_ok=True)
+            with mock.patch.object(super_engine, "sync_playwright", return_value=_FakePlaywrightCM(reload_fail_page)):
+                audit_rfail = super_engine.super_web_audit("http://localhost:3000", wait_ms=0, shot_dir=shot_dir)
+                self.assertIn("VERDICT: FAIL", audit_rfail)
+                self.assertIn("clipped=1", audit_rfail)
+                self.assertIn("reload_wsod=True", audit_rfail)
 
             py_proj = os.path.join(td, "proj")
             os.makedirs(py_proj, exist_ok=True)

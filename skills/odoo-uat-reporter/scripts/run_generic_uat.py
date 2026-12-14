@@ -200,7 +200,7 @@ def run_uat(
             for ua in info["unexposed_actions"]:
                 sess.log("menus", f"Unexposed Action: {ua['name'] or ua['id']}", "INFO", f"Defined in {ua['file']} without <menuitem>")
 
-            # Multi-viewport responsive checks: Mobile (390x844) + Tablet (768x1024)
+            # Multi-viewport responsive & clipping checks: Mobile (390x844) + Tablet (768x1024)
             for vp_name, w, h, sname in [
                 ("Mobile 390x844 (Current View)", 390, 844, "98_mobile_current_390x844.png"),
                 ("Tablet 768x1024 (Current View)", 768, 1024, "99_tablet_current_768x1024.png"),
@@ -209,9 +209,11 @@ def run_uat(
                 page.wait_for_timeout(700)
                 v_err = sess.check_ui_errors(vp_name, sname)
                 overflow = sess.check_mobile_overflow()
+                clip = sess.check_container_clipping(".o_content")
+                clipped = clip.get("clipped", []) if clip.get("found") else []
                 sess.shot(sname)
-                v_status = "FAIL" if (v_err or overflow) else "PASS"
-                v_detail = v_err or f"horizontal_overflow={overflow}"
+                v_status = "FAIL" if (v_err or overflow or clipped) else "PASS"
+                v_detail = v_err or f"horizontal_overflow={overflow} | clipped={len(clipped)}"
                 sess.log("mobile", vp_name, v_status, v_detail, sname)
                 if v_status == "FAIL":
                     defects.append(["P1", vp_name, v_detail])
@@ -222,9 +224,11 @@ def run_uat(
                 page.wait_for_timeout(1000)
                 fm_err = sess.check_ui_errors("Mobile 390x844 (Primary Menu)", "97_mobile_primary_390x844.png")
                 fm_ov = sess.check_mobile_overflow()
+                rel_err = sess.assert_reload_persists(".o_action_manager")
                 sess.shot("97_mobile_primary_390x844.png")
-                fm_status = "FAIL" if (fm_err or fm_ov) else "PASS"
-                sess.log("mobile", "Mobile 390x844 (Primary Menu)", fm_status, fm_err or f"horizontal_overflow={fm_ov}", "97_mobile_primary_390x844.png")
+                fm_status = "FAIL" if (fm_err or fm_ov or rel_err) else "PASS"
+                fm_detail = fm_err or rel_err or f"horizontal_overflow={fm_ov} | F5_reload=PASS"
+                sess.log("mobile", "Mobile 390x844 (Primary Menu)", fm_status, fm_detail, "97_mobile_primary_390x844.png")
 
         # Tail new Odoo server log errors generated during UAT
         if log_path_str and log_offset is not None and os.path.isfile(log_path_str):

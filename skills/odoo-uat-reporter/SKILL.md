@@ -43,18 +43,20 @@ Attach listeners and run a unified error checker after **every** navigation, cli
 - **App Switcher & Menus**: Wait for OWL hydration after clicking `.o_navbar_apps_menu button` or `.o_menu_sections` entries.
 - **Selection (`o_select_menu`) & Many2one (`.o-autocomplete--dropdown-item`)**:
   - Do not assume a click or `fill()` selected the right item. After saving (`Save` / `.o_form_button_save`), **re-read the persisted DOM value** and assert it matches what the test intended.
+- **F5 Reload & URL Hygiene (`assert_reload_persists`)**: On every created/opened record, wizard, or custom OWL client action/editor, execute `page.reload()` (`F5`) and verify state/IDs survive without blank screens or duplicated `/action-X/.../action-X/` URL segments.
 - **Workflow Isolation & `BLOCKED` Discipline**:
   - Wrap independent test blocks in `try/except` so a P0 blocker does not abort the suite with `Steps: 0`.
   - Pinpoint server tracebacks to exact `file:line`; mark the failing trigger `FAIL` and strictly dependent downstream flows `BLOCKED`.
-- **Mobile Viewport (`390x844`)**:
-  - Test key dashboards/lists, **saved** form views, and **public/portal pages** at `390x844`, checking `document.documentElement.scrollWidth <= window.innerWidth` (`horizontal_overflow == False`) and zero overlapping tooltips or modals.
+- **Zero Silent Skipping on Parity / Fix Tasks**: When fixing issues or implementing Enterprise parity, never silently skip documented parity gaps; fix 100% of requested gaps and re-run the full regression suite + `.docx` rebuild after final edits.
+- **Desktop (`1280x720` / `1440x900`) & Mobile (`390x844`) Clipping**:
+  - Test key dashboards/lists, **saved** form views, custom editors, and **public/portal pages** across desktop and `390x844`, checking both `document.documentElement.scrollWidth <= window.innerWidth` AND `check_container_clipping()` on sidebars/panels/headers so no grid buttons clip or `⋮` popovers trap behind scrollbars.
 
 ---
 
 ## 3. Mandatory 1-to-1 Visual Screenshot & Privacy Gate
 
 Before building or updating the final report:
-1. Run `view_file` on **every** screenshot that will be embedded in the `.docx` report.
+1. Run `view_file` on **every** screenshot that will be embedded in the `.docx` report (and compare key UI screens side-by-side against reference Enterprise screenshots for icon semantics, button labels, and menu actions).
 2. Verify each image against all 6 checks:
    - Matches the **exact failure/state** described in its caption (e.g., an out-of-order public-access bug must show the **public page**, not an unrelated backend or list screen).
    - No `New` unsaved breadcrumb when claiming a saved record.

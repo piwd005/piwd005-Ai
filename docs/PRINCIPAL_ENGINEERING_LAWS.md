@@ -146,11 +146,12 @@ Never declare completion solely on zero tracebacks/WSOD. Verify across desktop (
 4. Touch pointer parity (`pointerdown`/`move`/`up` + `touch-action: none`) and zoom controls (`+`, `-`, `100%`, `Fit`) on canvas/visual editors.
 5. Touch gesture isolation (inner horizontal pans never bleed to switch notebook tabs).
 6. Dynamic suppression of phantom 3-dots triggers and empty `.o_bottom_sheet` containers.
+7. Browser refresh (`F5`) & sidebar grid resilience: persist client-action/detail IDs in URL params + `sessionStorage` with non-recursive routes (`history.replaceState`), use `minmax(0, 1fr)` to prevent clipped sidebar buttons, and render `⋮` popouts with `position: fixed`.
 
 ### Law 26 — Zero-Vanity Functional UAT & `.docx` Verification
 - Run `odoo-dev uat-discover <module>` first (with `--compare <enterprise_module>` when an Enterprise reference exists); inventory 100% of menus, views, tabs, buttons, wizards, settings, routes, and reports (flagging QWeb reports without Python handlers).
-- Never stop at a single happy path: test multi-variant/invalid file inputs, all widget/field types, multi-actor sequential/parallel lifecycles, negative validations, and dynamic record-specific QWeb report values.
-- Never report `PASS` on `0` executed steps, unsaved `New` forms, failed `o_select_menu` selections, `Missing required fields` toasts, or `.o_technical_modal` errors.
+- Never stop at a single happy path: test multi-variant/invalid file inputs, all widget/field types, multi-actor sequential/parallel lifecycles, negative validations, dynamic record-specific QWeb report values, real `F5` (`page.reload()`) persistence, and inner-container clipping (`scrollWidth <= clientWidth`).
+- Never report `PASS` on `0` executed steps, unsaved `New` forms, failed `o_select_menu` selections, `Missing required fields` toasts, or `.o_technical_modal` errors; never silently skip requested parity gaps on fix runs, and always re-run full regression + `.docx` rebuild after late edits.
 - Isolate workflow blocks with `try/except`, trace tracebacks to `file:line`, mark dependent steps `BLOCKED`, inspect every PNG 1-to-1 via `view_file` (matching exact failure & respecting DB/URL privacy), and validate `.docx` output with `odoo-dev uat-verify <results.json> <report.docx> [--no-url-db]`.
 
 ### Law 27 — Staff Polyglot Reliability, Observability & Idempotency

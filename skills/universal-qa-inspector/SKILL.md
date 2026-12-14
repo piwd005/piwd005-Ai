@@ -55,5 +55,7 @@ Guarantee 100% defect-free software across responsive web interfaces, REST/Graph
 ## 4. Zero-Vanity Evidence, Dynamic Export & Multi-Actor QA
 
 - **No Shallow Happy-Path Sign-Off**: Exercise 100% of routes/menus, buttons, wizards, negative/invalid inputs (bad MIME/magic bytes, missing required fields), and multi-actor/RBAC state transitions (including opening generated public/share links end-to-end).
+- **F5 Reload & Inner-Container Clipping**: Run `page.reload()` on custom views/editors to verify state/IDs survive refresh with clean non-recursive URLs; assert sidebars/grids/headers have `scrollWidth <= clientWidth + 2` and zero clipped buttons or `overflow`-trapped popovers.
 - **Dynamic Export & Print Content Check**: Assert generated PDF/CSV/HTML downloads contain real record-specific data rather than static/hardcoded fallback numbers.
+- **Zero Silent Skipping & Full Re-Run**: Never skip documented parity gaps silently; after late fixes, re-run the full regression suite and rebuild/re-verify `.docx` deliverables so reports stay fresh.
 - **1-to-1 Screenshot & Privacy Gate**: Visually inspect every embedded evidence image via `view_file` against its caption; when privacy (`--no-url-db`) or issue-only screenshots are requested, verify zero URLs/DB names leak and no `PASS` bloat is embedded.

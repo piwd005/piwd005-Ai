@@ -147,5 +147,47 @@ class OdooUATSession:
     def check_mobile_overflow(self) -> bool:
         return bool(self.page.evaluate("document.documentElement.scrollWidth > window.innerWidth"))
 
+    def check_container_clipping(self, container_selector: str) -> dict:
+        return self.page.evaluate(
+            """(sel) => {
+                const el = document.querySelector(sel);
+                if (!el) return {found: false, clientW: 0, scrollW: 0, overflowX: false, clipped: []};
+                const br = el.getBoundingClientRect();
+                const clipped = [];
+                for (const ch of el.querySelectorAll('button, a, .btn')) {
+                    const cr = ch.getBoundingClientRect();
+                    if (cr.width > 0 && cr.height > 0 && (cr.right > br.right + 2 || cr.left < br.left - 2)) {
+                        clipped.push((ch.innerText || ch.getAttribute('title') || ch.className || 'btn').trim().slice(0, 40));
+                    }
+                }
+                return {
+                    found: true,
+                    clientW: Math.round(el.clientWidth),
+                    scrollW: Math.round(el.scrollWidth),
+                    overflowX: el.scrollWidth > el.clientWidth + 2,
+                    clipped,
+                };
+            }""",
+            container_selector,
+        )
+
+    def assert_reload_persists(self, expected_selector: str, expected_text: str = "") -> str | None:
+        self.page.reload(wait_until="domcontentloaded")
+        self.page.wait_for_timeout(1200)
+        ui_err = self.check_ui_errors("After F5 Reload")
+        if ui_err:
+            return ui_err
+        url_parts = [seg for seg in self.page.url.split("/") if seg.startswith("action-")]
+        if len(url_parts) > 1:
+            return f"Duplicated action segments in URL after reload: {self.page.url}"
+        loc = self.page.locator(expected_selector).first
+        if loc.count() == 0 or not loc.is_visible():
+            return f"Expected selector '{expected_selector}' missing/blank after F5 reload"
+        if expected_text:
+            txt = loc.inner_text()
+            if expected_text not in txt:
+                return f"Expected '{expected_text}' after F5 reload, got '{txt[:120]}'"
+        return None
+
     def write_results(self):
         self.results_path.write_text(json.dumps(self.results, indent=2), encoding="utf-8")

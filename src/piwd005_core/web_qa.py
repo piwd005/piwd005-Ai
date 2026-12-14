@@ -207,6 +207,26 @@ def super_web_audit(
                 overflow = bool(page.evaluate("document.documentElement.scrollWidth > window.innerWidth"))
                 body_h = page.evaluate("document.body ? document.body.scrollHeight : 0")
                 wsod = body_h <= 10
+                clipped_cnt = int(page.evaluate("""() => {
+                    let count = 0;
+                    const boxes = document.querySelectorAll('aside, nav, header, [class*="sidebar"], [class*="panel"]');
+                    for (const box of boxes) {
+                        const br = box.getBoundingClientRect();
+                        if (br.width < 20 || br.height < 20) continue;
+                        const cs = getComputedStyle(box);
+                        if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip') && box.scrollWidth > box.clientWidth + 2) {
+                            count++;
+                        }
+                        for (const ch of box.querySelectorAll('button, a, .btn')) {
+                            const cr = ch.getBoundingClientRect();
+                            if (cr.width > 0 && cr.height > 0 && (cr.right > br.right + 2 || cr.left < br.left - 2)) {
+                                count++;
+                            }
+                        }
+                    }
+                    return count;
+                }""") or 0)
+                reload_wsod = False
                 if label == "Desktop":
                     a11y = page.evaluate("""() => {
                         const imgsNoAlt = Array.from(document.querySelectorAll('img')).filter(i => !i.hasAttribute('alt')).length;
@@ -223,12 +243,25 @@ def super_web_audit(
                         a11y_issues.append("Missing <html lang>")
                     if not a11y.get("hasTitle"):
                         a11y_issues.append("Missing <title>")
+                    try:
+                        page.reload(wait_until="domcontentloaded", timeout=15000)
+                        page.wait_for_timeout(min(wait_ms, 800))
+                        r_h = page.evaluate("document.body ? document.body.scrollHeight : 0")
+                        r_txt = page.evaluate("document.body ? document.body.innerText.trim() : ''")
+                        reload_wsod = (r_h <= 10 or len(r_txt) == 0)
+                    except Exception:
+                        reload_wsod = True
 
                 page.screenshot(path=shot_path, full_page=False)
-                status = "FAIL" if (wsod or overflow or (resp and resp.status >= 500)) else "PASS"
+                status = "FAIL" if (wsod or reload_wsod or overflow or clipped_cnt > 0 or (resp and resp.status >= 500)) else "PASS"
                 if status == "FAIL":
                     any_fail = True
-                rows.append([f"{label} ({w}x{h})", status, f"HTTP={resp.status if resp else '?'} | {load_ms}ms | overflow={overflow} | wsod={wsod}", shot_path])
+                rows.append([
+                    f"{label} ({w}x{h})",
+                    status,
+                    f"HTTP={resp.status if resp else '?'} | {load_ms}ms | overflow={overflow} | clipped={clipped_cnt} | wsod={wsod} | reload_wsod={reload_wsod}",
+                    shot_path,
+                ])
                 context.close()
             browser.close()
     except Exception as exc:

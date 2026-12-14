@@ -237,3 +237,15 @@ describe("ColorPickerField Component", () => {
     });
 });
 ```
+
+---
+
+## 5. Client Action Refresh (`F5`) Persistence, Route Hygiene & Responsive Sidebar CSS
+
+1. **Never Rely Solely on In-Memory `action.params`**: On browser refresh (`F5`), Odoo remounts client actions without transient `action.params`, causing `undefined` ID crashes. Always resolve the active record ID across:
+   - `props.action.params?.res_id` / `context.active_id`
+   - URL query param (`?id=`) and Odoo 19 action path (`/action-\d+/(\d+)/<tag>`)
+   - `sessionStorage` fallback (saved on load)
+   And normalize repeated path segments with `window.history.replaceState` so repeated navigation never stacks `/action-X/.../action-X/`.
+2. **Prevent Sidebar Grid Clipping**: Never use bare `grid-template-columns: 1fr 1fr;` inside narrow sidebars; always use `grid-template-columns: repeat(2, minmax(0, 1fr));` with `min-width: 0; overflow: hidden; text-overflow: ellipsis;` on grid children so button labels never overflow the sidebar at `1280px` or `390px`.
+3. **Escape Overflow Containers for `⋮` Popout Menus**: Render action dropdowns/popovers using `position: fixed` coordinates (`getBoundingClientRect()`) instead of `position: absolute` inside scrollable sidebars so menus never clip behind scrollbars.
