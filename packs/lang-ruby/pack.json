@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-ruby",
+  "name": "Ruby Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "Ruby and Rails adapter with RuboCop, RSpec, and bundle-audit checks.",
+  "detect": {
+    "files": ["Gemfile", "Rakefile"],
+    "extensions": [".rb"],
+    "markers": ["rails"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [["bundle", "exec", "rubocop"]],
+    "typecheck": [],
+    "test": [["bundle", "exec", "rspec"]],
+    "audit_deps": [["bundle-audit", "check"]]
+  },
+  "skills": ["clean-architecture-polyglot", "owasp-security-auditor"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify"],
+  "databases": [],
+  "priority": 17
+}

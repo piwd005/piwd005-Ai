@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-python",
+  "name": "Python Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "Python, FastAPI, Django, and AI/ML adapter with Ruff, Mypy/Pyright, Pytest, pip-audit, and Bandit.",
+  "detect": {
+    "files": ["pyproject.toml", "requirements.txt", "requirements-core.txt", "setup.py", "Pipfile"],
+    "extensions": [".py"],
+    "markers": ["fastapi", "django", "pydantic", "pytest"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [["ruff", "check", "."]],
+    "typecheck": [["mypy", "."], ["pyright"]],
+    "test": [["pytest", "-q"]],
+    "audit_deps": [["pip-audit"], ["bandit", "-r", ".", "-q"]]
+  },
+  "skills": ["fastapi-backend", "test-driven-implementation", "clean-architecture-polyglot"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_sec_audit"],
+  "databases": [],
+  "priority": 10
+}

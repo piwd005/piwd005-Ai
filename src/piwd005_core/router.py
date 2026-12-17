@@ -5,7 +5,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
-from piwd005_core import intelligence, providers, security
+from piwd005_core import intelligence, packs, providers, security
 
 
 def _find_skills_dir() -> Optional[str]:
@@ -21,18 +21,23 @@ def _find_skills_dir() -> Optional[str]:
     return None
 
 
-def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
-    """Route task + repo stacks into domain packs, top matching skills, MCP tools, and model tier."""
+def route_task(task: str, target_path: str = ".", limit: int = 3) -> str:
+    """Route task + active packs into targeted skills (progressive top-N), MCP tools, and model tier."""
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     root = target_or_err if ok_t else os.path.abspath(".")
     disc = intelligence.discover_project(root)
     stacks = disc.get("stacks", ["Generic"])
+    active_packs = packs.detect_active_packs(root)
+    active_pack_ids = {p["id"] for p in active_packs}
+    pack_allowed_skills = {sk for p in active_packs for sk in p.get("skills", [])}
+    skill_owner_map = packs.all_pack_skill_map()
+
     task_low = (task or "").lower()
     task_tokens = {
         w for w in re.findall(r"[a-z0-9]{2,}", task_low)
         if w not in {"the", "and", "for", "with", "this", "that", "from", "into"}
     }
-    is_odoo = ("Odoo Addon" in stacks) or any(
+    is_odoo = ("platform-odoo" in active_pack_ids) or ("Odoo Addon" in stacks) or any(
         k in task_low for k in ("odoo", "qweb", "ir.model", "__manifest__.py", "pylint-odoo", "odoorpc")
     )
 
@@ -59,6 +64,13 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
             if name_low.startswith("odoo") and not is_odoo:
                 continue
 
+            owners = skill_owner_map.get(entry, [])
+            is_core = entry in packs.CORE_SKILLS
+            pack_active_for_skill = bool(set(owners) & active_pack_ids) or (entry in pack_allowed_skills)
+            explicit_skill_mention = any(part in task_low for part in name_low.split("-") if len(part) >= 4)
+            if owners and not is_core and not pack_active_for_skill and not explicit_skill_mention:
+                continue
+
             score = 0
             for tok in task_tokens:
                 if tok in name_low:
@@ -70,6 +82,8 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
                     score += 4
                 elif stok in hay_tokens:
                     score += 1
+            if pack_active_for_skill and score > 0:
+                score += 2
             if "android" in stack_tokens and "android" in name_low:
                 score += 4
             if "laravel" in stack_tokens and "laravel" in name_low:
@@ -89,7 +103,7 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
             ):
                 score += 4
             if name_low == "hypothesis-root-cause-debugging" and any(
-                k in task_low for k in ("debug", "bug", "fix", "error", "traceback", "fail", "crash", "regression", "deadlock", "flaky")
+                k in task_low for k in ("debug", "bug", "error", "traceback", "fail", "crash", "regression", "deadlock", "flaky")
             ):
                 score += 5
             if name_low == "cost-aware-model-tiering" and any(
@@ -108,13 +122,20 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
                 k in task_low for k in ("review", "verify", "quality", "diff", "pre-mortem", "pr ", "audit")
             ):
                 score += 5
+            if is_odoo:
+                if name_low == "odoo19-senior-dev" and any(k in task_low for k in ("19", "odoo 19", "modern", "upgrade")):
+                    score += 5
+                if name_low == "odoo-guidelines" and any(k in task_low for k in ("xml", "view", "orm", "model", "manifest")):
+                    score += 5
+                if name_low == "odoo-security" and any(k in task_low for k in ("security", "acl", "rule", "sudo", "audit")):
+                    score += 5
             if score > 0:
                 scored.append((score, entry, desc[:140]))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
     top_n = max(1, min(int(limit), 10))
     recommended_skills = [
-        {"skill": name, "score": sc, "description": desc}
+        {"skill": name, "score": sc, "description": desc, "tier": "core" if name in packs.CORE_SKILLS else "pack"}
         for sc, name, desc in scored[:top_n]
     ]
 
@@ -191,6 +212,8 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
         "task": task,
         "path": root,
         "detected_stacks": stacks,
+        "active_packs": [p["id"] for p in active_packs],
+        "progressive_load_limit": top_n,
         "recommended_skills": recommended_skills,
         "recommended_tools": list(dict.fromkeys(tools)),
         "recommended_model_tier": complexity,

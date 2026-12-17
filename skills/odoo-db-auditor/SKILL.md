@@ -1,6 +1,6 @@
 ---
 name: odoo-db-auditor
-description: "Principal-grade Odoo & PostgreSQL Database Health, Schema Drift, Foreign Key Indexing, and Data Integrity Auditor. Inspects unindexed relational fields, orphaned XML IDs, double-entry financial ledger balancing, stock valuation layer consistency, multi-company leaks, and PostgreSQL lock contention."
+description: "Principal-grade Odoo & PostgreSQL Database Health, Schema Drift, Foreign Key Indexing, and Data Integrity Auditor. Inspects unindexed relational fields, orphaned XML IDs, double-entry financial ledger balancing, stock valuation layer consistency, multi-company leaks, and PostgreSQL lock contention. Use when auditing Odoo PostgreSQL indexes, XML IDs, or financial/stock integrity."
 ---
 
 # Odoo Database Health & Integrity Auditor (Principal Standard)

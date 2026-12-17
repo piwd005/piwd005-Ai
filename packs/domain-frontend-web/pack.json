@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "domain-frontend-web",
+  "name": "Frontend Web & E2E Pack",
+  "category": "domain",
+  "version": "1.0.0",
+  "description": "Responsive UI, Core Web Vitals, accessibility, and Playwright browser verification.",
+  "detect": {
+    "files": ["next.config.js", "next.config.mjs", "next.config.ts", "vite.config.ts", "vite.config.js", "tailwind.config.js", "tailwind.config.ts", "playwright.config.ts"],
+    "extensions": [".tsx", ".jsx", ".vue", ".svelte"],
+    "markers": ["react", "next", "vue", "@angular/core", "playwright", "tailwindcss"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [],
+    "typecheck": [],
+    "test": [],
+    "audit_deps": []
+  },
+  "skills": ["react-nextjs-expert", "frontend-developer", "responsive-web-designer", "ui-ux-architect", "playwright-universal-e2e"],
+  "mcp_tools": ["super_web_audit", "super_web_capture", "super_audit_report"],
+  "databases": [],
+  "priority": 26
+}

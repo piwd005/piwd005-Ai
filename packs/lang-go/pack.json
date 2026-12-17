@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-go",
+  "name": "Go Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "Go adapter with go build, go vet, go test, and govulncheck vulnerability scanning.",
+  "detect": {
+    "files": ["go.mod", "go.sum"],
+    "extensions": [".go"],
+    "markers": ["gin-gonic", "fiber", "echo"]
+  },
+  "commands": {
+    "build": [["go", "build", "./..."]],
+    "lint": [["go", "vet", "./..."], ["golangci-lint", "run"]],
+    "typecheck": [],
+    "test": [["go", "test", "./..."]],
+    "audit_deps": [["govulncheck", "./..."]]
+  },
+  "skills": ["clean-architecture-polyglot", "microservices-event-driven", "postgres-dba-guru"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_sec_audit"],
+  "databases": [],
+  "priority": 12
+}

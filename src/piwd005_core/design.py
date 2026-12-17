@@ -621,6 +621,7 @@ def super_audit_report(
     sync_playwright_fn: Optional[Callable] = None,
     no_url_db: bool = False,
     issues_only: bool = False,
+    approve_tests: bool = False,
 ) -> str:
     """Unified Polyglot Engineering Audit & .docx Report (Context + Verify + Ops + Git + Optional Web Screening)."""
     from datetime import date
@@ -636,7 +637,7 @@ def super_audit_report(
         out_docx = doc_msg
 
     ctx = json.loads(verifier.super_context(root))
-    ver_out = verifier.super_verify(root, run_tests=run_tests)
+    ver_out = verifier.super_verify(root, run_tests=run_tests, approve_tests=approve_tests)
     ops_out = verifier.super_ops_audit(root)
     git_out = verifier.super_git_audit(root)
     shot_dir = tempfile.mkdtemp(prefix="super_audit_", dir=str(security.get_private_tmp_dir())) if url else None

@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "platform-odoo",
+  "name": "Odoo ERP Platform Pack (Optional)",
+  "category": "platform",
+  "version": "1.0.0",
+  "description": "Optional Odoo 18/19/20 addon pack activated only when __manifest__.py, odoo-bin, or odoo.conf is present.",
+  "detect": {
+    "files": ["__manifest__.py", "odoo-bin", "odoo.conf"],
+    "extensions": [],
+    "markers": []
+  },
+  "commands": {
+    "build": [],
+    "lint": [["pylint", "--load-plugins=pylint_odoo", "."]],
+    "typecheck": [],
+    "test": [["odoo-dev", "pre-upgrade", "."]],
+    "audit_deps": []
+  },
+  "skills": [
+    "odoo19-senior-dev",
+    "odoo-ai-scaffold",
+    "odoo-api-integrations",
+    "odoo-architectural-blueprint",
+    "odoo-db-auditor",
+    "odoo-debugging-guru",
+    "odoo-enterprise-parity",
+    "odoo-file-auditor",
+    "odoo-folder-auditor",
+    "odoo-functional-consultant",
+    "odoo-guidelines",
+    "odoo-migration",
+    "odoo-owl",
+    "odoo-performance-database",
+    "odoo-review",
+    "odoo-security",
+    "odoo-senior-patterns",
+    "odoo-solution-architect",
+    "odoo-spec-analyzer",
+    "odoo-test-generator",
+    "odoo-uat-reporter",
+    "odoo-visual-inspector",
+    "odoo-web-guidelines"
+  ],
+  "mcp_tools": [
+    "odoo_pre_upgrade_audit",
+    "odoo_validate_xml",
+    "odoo_validate_manifest",
+    "odoo_pylint",
+    "odoo_audit_database"
+  ],
+  "databases": ["PostgreSQL"],
+  "priority": 60
+}

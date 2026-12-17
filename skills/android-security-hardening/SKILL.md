@@ -1,6 +1,6 @@
 ---
 name: android-security-hardening
-description: "Principal Android AppSec & OWASP MASVS Hardening: EncryptedSharedPreferences/Keystore, Network Security Config (no cleartext), ProGuard/R8, WebView isolation, exported component locks, and zero hardcoded secrets."
+description: "Principal Android AppSec & OWASP MASVS Hardening: EncryptedSharedPreferences/Keystore, Network Security Config (no cleartext), ProGuard/R8, WebView isolation, exported component locks, and zero hardcoded secrets. Use when hardening Android storage, network config, WebViews, or ProGuard."
 ---
 
 # Android Security Hardening (OWASP MASVS Standard)

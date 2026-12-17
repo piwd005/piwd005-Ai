@@ -4,6 +4,7 @@ description: >
   Playbook for minimizing expensive flagship reasoning model spend while elevating
   low (fast) and medium (balanced) models to senior/principal output reliability
   using deterministic tools, bounded context, and cascade escalation.
+  Use when routing tasks across fast, balanced, and reasoning model tiers.
 license: MIT
 ---
 

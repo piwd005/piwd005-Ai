@@ -84,6 +84,7 @@ def main():
     p_ver = subparsers.add_parser("verify", help="Run deterministic SAST + PHP/Python syntax & stack verification in one command")
     p_ver.add_argument("path", default=".", nargs="?", help="Project directory (default: .)")
     p_ver.add_argument("--run-tests", action="store_true", help="Also execute detected native tests/typecheck (pytest, tsc, go test, cargo test, npm test, artisan, gradlew)")
+    p_ver.add_argument("--yes", action="store_true", help="Explicitly approve executing repository test commands")
 
     # 9. web-audit
     p_wa = subparsers.add_parser("web-audit", help="Multi-viewport Playwright QA (Desktop 1440x900, Tablet 768x1024, Mobile 390x844) + optional .docx report")
@@ -127,6 +128,7 @@ def main():
     p_ar.add_argument("--out", default=None, help="Output .docx report path")
     p_ar.add_argument("--url", default=None, help="Optional live web URL for multi-viewport visual QA")
     p_ar.add_argument("--run-tests", action="store_true", help="Also run detected native test suites")
+    p_ar.add_argument("--yes", action="store_true", help="Explicitly approve executing repository test commands")
     p_ar.add_argument("--no-url-db", action="store_true", help="Omit URLs from generated .docx report")
     p_ar.add_argument("--issues-only", action="store_true", help="Embed screenshots in .docx only for FAIL items")
 
@@ -218,9 +220,9 @@ def main():
     elif args.command == "discover":
         print(super_engine.super_discover(os.path.abspath(args.path)))
     elif args.command == "verify":
-        out = super_engine.super_verify(os.path.abspath(args.path), args.run_tests)
+        out = super_engine.super_verify(os.path.abspath(args.path), args.run_tests, approve_tests=args.yes)
         print(out)
-        if "OVERALL VERIFY VERDICT: FAIL" in out:
+        if "OVERALL VERIFY VERDICT: FAIL" in out or out.startswith("Safety Block"):
             sys.exit(1)
     elif args.command == "web-audit":
         out = super_engine.super_web_audit(args.url, args.out, args.wait, no_url_db=args.no_url_db, issues_only=args.issues_only)
@@ -256,9 +258,10 @@ def main():
             args.run_tests,
             no_url_db=args.no_url_db,
             issues_only=args.issues_only,
+            approve_tests=args.yes,
         )
         print(out)
-        if "VERDICT: FAIL" in out:
+        if "VERDICT: FAIL" in out or out.startswith("Safety Block"):
             sys.exit(1)
     elif args.command == "uat-verify":
         ok, errs = super_engine.super_uat_verify(
@@ -327,6 +330,7 @@ def main():
                     tags=args.tags,
                     provenance=args.provenance,
                     verified=args.verified,
+                    explicit_approval=True,
                 )
             )
         else:
@@ -341,6 +345,7 @@ def main():
                     provenance=args.provenance,
                     verified=args.verified,
                     project_root="" if eff_scope == "global" else proj_abs,
+                    explicit_approval=True,
                 )
             )
     elif args.command == "odoo":

@@ -1,6 +1,6 @@
 ---
 name: odoo-uat-reporter
-description: "Principal-grade End-to-End Functional UAT & Verification Report Generator for Odoo 18, 19, and 20. Executes real Playwright UI workflows across desktop and mobile (390x844), enforces zero-vanity defect detection (.o_technical_modal, Missing required fields, post-save assertions), inspects every screenshot 1-to-1, traces root causes to file:line, and builds clean, submission-ready .docx reports."
+description: "Principal-grade End-to-End Functional UAT & Verification Report Generator for Odoo 18, 19, and 20. Executes real Playwright UI workflows across desktop and mobile (390x844), enforces zero-vanity defect detection (.o_technical_modal, Missing required fields, post-save assertions), inspects every screenshot 1-to-1, traces root causes to file:line, and builds clean, submission-ready .docx reports. Use when running Playwright Odoo UAT workflows and building .docx QA reports."
 ---
 
 # Odoo Functional UAT & Evidence-Backed Report Standard

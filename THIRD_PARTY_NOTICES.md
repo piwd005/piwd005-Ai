@@ -27,3 +27,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Provenance Audit Note (`skills/odoo-guidelines/`, `skills/odoo-web-guidelines/`, `skills/odoo-review/`, `skills/odoo-security/`)
+
+- These four Odoo guideline/review skills are bundled in `piwd005-Ai` without an explicit upstream copyright header on disk. Before redistributing modified versions publicly, verify and record their original upstream author/license here if derived from an external repository.

@@ -129,6 +129,7 @@ def super_audit_report(
     run_tests: bool = False,
     no_url_db: bool = False,
     issues_only: bool = False,
+    approve_tests: bool = False,
 ) -> str:
     pw_fn = sync_playwright if PLAYWRIGHT_AVAILABLE else None
     return design.super_audit_report(
@@ -139,6 +140,7 @@ def super_audit_report(
         sync_playwright_fn=pw_fn,
         no_url_db=no_url_db,
         issues_only=issues_only,
+        approve_tests=approve_tests,
     )
 
 
@@ -210,8 +212,8 @@ def super_ask(
     )
 
 
-def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
-    return verifier.super_verify(target_path=target_path, run_tests=run_tests)
+def super_verify(target_path: str = ".", run_tests: bool = False, approve_tests: bool = False) -> str:
+    return verifier.super_verify(target_path=target_path, run_tests=run_tests, approve_tests=approve_tests)
 
 
 def super_git_audit(target_path: str = ".") -> str:

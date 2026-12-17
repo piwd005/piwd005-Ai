@@ -1,6 +1,6 @@
 ---
 name: playwright-universal-e2e
-description: "Cross-stack Playwright E2E engineering (React/Next.js, Laravel, FastAPI, Odoo): deterministic locators, Page Object Model, network/API assertions, flaky-test elimination, trace debugging, and multi-viewport visual/a11y checks."
+description: "Cross-stack Playwright E2E engineering (React/Next.js, Laravel, FastAPI, Odoo): deterministic locators, Page Object Model, network/API assertions, flaky-test elimination, trace debugging, and multi-viewport visual/a11y checks. Use when writing or debugging cross-stack Playwright E2E browser tests."
 ---
 
 # Universal Playwright E2E Engineering Standard

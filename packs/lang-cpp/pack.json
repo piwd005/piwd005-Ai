@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-cpp",
+  "name": "C & C++ Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "C and C++ adapter supporting CMake, Make, CTest, and cppcheck static analysis.",
+  "detect": {
+    "files": ["CMakeLists.txt", "Makefile"],
+    "extensions": [".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"],
+    "markers": []
+  },
+  "commands": {
+    "build": [["cmake", "--build", "build"]],
+    "lint": [["cppcheck", "--enable=warning,security", "."]],
+    "typecheck": [],
+    "test": [["ctest", "--output-on-failure"]],
+    "audit_deps": []
+  },
+  "skills": ["owasp-security-auditor", "test-driven-implementation"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_sec_audit"],
+  "databases": [],
+  "priority": 18
+}

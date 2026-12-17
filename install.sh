@@ -80,7 +80,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     echo "🧹 Uninstalling piwd005-Ai Managed Components"
     echo "=========================================================="
     if [ "$DRY_RUN" -eq 1 ]; then
-        echo "[DRY-RUN] Would back up and remove managed skills, plugins, CLI binaries, and managed rule/MCP blocks."
+        echo "[DRY-RUN] Would back up and remove managed skills, plugins, venv, docs, MCP schemas/configs, CLI binaries, managed rule/MCP blocks, and managed PATH lines."
         exit 0
     fi
     SKILL_MANIFEST="$HOME/.local/share/piwd005-ai/installed_skills.txt"
@@ -97,11 +97,21 @@ if [ "$UNINSTALL" -eq 1 ]; then
         rm -f "$SKILL_MANIFEST"
     fi
     for pdir in \
+        "$HOME/.local/share/piwd005-ai/venv" \
+        "$HOME/.local/share/piwd005-ai/docs" \
         "$HOME/.local/share/piwd005-ai/src" \
         "$HOME/.local/share/piwd005-ai/plugins" \
+        "$HOME/.gemini/config/docs/PRINCIPAL_ENGINEERING_LAWS.md" \
         "$HOME/.gemini/config/plugins/odoo-dev" \
         "$HOME/.gemini/config/plugins/super-dev" \
         "$HOME/.gemini/config/plugins/memory-dev" \
+        "$HOME/.gemini/antigravity/mcp/super-dev" \
+        "$HOME/.gemini/antigravity/mcp/memory-dev" \
+        "$HOME/.gemini/antigravity/mcp/odoo-dev" \
+        "$HOME/.gemini/antigravity/mcp/odoo-dev_odoo-dev" \
+        "$HOME/.codex/mcp_servers.piwd005.toml" \
+        "$HOME/.local/share/piwd005-ai/packs" \
+        "$HOME/.local/bin/piwd" \
         "$HOME/.local/bin/super-dev" \
         "$HOME/.local/bin/odoo-dev"; do
         if [ -e "$pdir" ]; then
@@ -109,8 +119,14 @@ if [ "$UNINSTALL" -eq 1 ]; then
             rm -rf "$pdir"
         fi
     done
+    rmdir "$HOME/.gemini/config/docs" 2>/dev/null || true
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+        if [ -f "$rc" ] && grep -q '# Added by piwd005-Ai' "$rc" 2>/dev/null; then
+            backup_if_exists "$rc"
+        fi
+    done
     python3 - <<'PYEOF'
-import json, os, tempfile
+import fcntl, json, os, tempfile
 
 def strip_managed_block(text: str, begin_marker: str, end_marker: str) -> str:
     lines = text.splitlines(keepends=True)
@@ -136,6 +152,18 @@ def strip_managed_block(text: str, begin_marker: str, end_marker: str) -> str:
         out.pop()
     return "".join(out)
 
+for rc_rel in ("~/.bashrc", "~/.zshrc"):
+    rc_path = os.path.expanduser(rc_rel)
+    if os.path.isfile(rc_path):
+        with open(rc_path, "r", encoding="utf-8") as rf:
+            lines = rf.read().splitlines(keepends=True)
+        filtered = [ln for ln in lines if "# Added by piwd005-Ai" not in ln]
+        if len(filtered) != len(lines):
+            fd, tmp = tempfile.mkstemp(prefix=".piwd_rc_", dir=os.path.dirname(rc_path))
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("".join(filtered))
+            os.replace(tmp, rc_path)
+
 for path_rel in ("~/.claude/CLAUDE.md", "~/.codex/AGENTS.md"):
     p = os.path.expanduser(path_rel)
     if os.path.isfile(p):
@@ -157,18 +185,28 @@ if os.path.isfile(codex_cfg):
 
 for jpath in (os.path.expanduser("~/.gemini/config/mcp_config.json"), os.path.expanduser("~/.claude.json")):
     if os.path.isfile(jpath):
+        lock_path = f"{jpath}.lock"
+        with open(lock_path, "w", encoding="utf-8") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                try:
+                    data = json.load(open(jpath, "r", encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
+                    for srv in ("odoo-dev", "super-dev", "memory-dev"):
+                        data["mcpServers"].pop(srv, None)
+                    fd, tmp = tempfile.mkstemp(prefix=".piwd_un_", dir=os.path.dirname(jpath))
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(data, f, indent=2)
+                        f.write("\n")
+                    os.replace(tmp, jpath)
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
         try:
-            data = json.load(open(jpath, "r", encoding="utf-8"))
-        except Exception:
-            continue
-        if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
-            for srv in ("odoo-dev", "super-dev", "memory-dev"):
-                data["mcpServers"].pop(srv, None)
-            fd, tmp = tempfile.mkstemp(prefix=".piwd_un_", dir=os.path.dirname(jpath))
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-                f.write("\n")
-            os.replace(tmp, jpath)
+            os.unlink(lock_path)
+        except OSError:
+            pass
 PYEOF
     PRE_BACKUP_DIR="$HOME/.local/share/piwd005-ai/pre_install_backups"
     for rel_g in ".gemini/GEMINI.md" ".gemini/config/GEMINI.md" ".gemini/config/AGENTS.md"; do
@@ -187,7 +225,9 @@ PYEOF
             echo "  ↳ Removed installer-created $target_g"
         fi
     done
-    echo "✓ piwd005-Ai uninstalled cleanly (backups stored under $BACKUP_ROOT if anything existed)."
+    echo "✓ piwd005-Ai uninstalled cleanly."
+    echo "  Removed: managed skills, plugins, venv, docs, MCP schemas/configs, CLI binaries, managed rule blocks, and managed PATH lines."
+    echo "  Preserved intentionally: ~/.local/share/piwd005-ai/{memory.db,audit.jsonl,backups}"
     exit 0
 fi
 
@@ -208,22 +248,23 @@ echo "📦 Step 1: Installing Python Libraries into Isolated Venv..."
 VENV_DIR="$HOME/.local/share/piwd005-ai/venv"
 VENV_PY="$VENV_DIR/bin/python3"
 
-REQ_ARG=(-r "$SCRIPT_DIR/requirements.txt")
-if [ "$PACK" = "core" ]; then
-    REQ_ARG=(-r "$SCRIPT_DIR/requirements-core.txt")
-elif [ "$PACK" = "web" ]; then
-    REQ_ARG=(-r "$SCRIPT_DIR/requirements-core.txt" playwright ">=1.40.0,<2.0.0" Pillow ">=13.0.0,<14.0.0" python-docx ">=1.1.0,<2.0.0" pypdf ">=4.0.0,<8.0.0")
-fi
-
 install_python_deps() {
     local py_cmd="$1"
     shift
+    local lock_args=()
+    if [ -f "$SCRIPT_DIR/requirements.lock" ]; then
+        lock_args=(-c "$SCRIPT_DIR/requirements.lock")
+    fi
     if [ "$PACK" = "core" ]; then
-        "$py_cmd" -m pip install "$@" -r "$SCRIPT_DIR/requirements-core.txt"
+        "$py_cmd" -m pip install "$@" "${lock_args[@]}" -r "$SCRIPT_DIR/requirements-core.txt"
     elif [ "$PACK" = "web" ]; then
-        "$py_cmd" -m pip install "$@" -r "$SCRIPT_DIR/requirements-core.txt" "playwright>=1.40.0,<2.0.0" "Pillow>=13.0.0,<14.0.0" "python-docx>=1.1.0,<2.0.0" "pypdf>=4.0.0,<8.0.0"
+        "$py_cmd" -m pip install "$@" "${lock_args[@]}" -r "$SCRIPT_DIR/requirements-core.txt" "playwright>=1.40.0,<2.0.0" "Pillow>=13.0.0,<14.0.0" "python-docx>=1.1.0,<2.0.0" "pypdf>=4.0.0,<8.0.0"
     else
-        "$py_cmd" -m pip install "$@" -r "$SCRIPT_DIR/requirements.txt"
+        if [ -f "$SCRIPT_DIR/requirements.lock" ]; then
+            "$py_cmd" -m pip install "$@" -r "$SCRIPT_DIR/requirements.lock"
+        else
+            "$py_cmd" -m pip install "$@" -r "$SCRIPT_DIR/requirements.txt"
+        fi
     fi
 }
 
@@ -238,9 +279,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
         echo "❌ Error: Unable to create isolated venv at $VENV_DIR (install python3-venv or set PIWD005_ALLOW_SYSTEM_PIP=1)."
         exit 1
     fi
-    echo "✓ Python libraries installed cleanly ($VENV_PY, pack=$PACK)."
+    echo "✓ Python libraries installed cleanly ($VENV_PY, pack=$PACK, locked=$([ -f "$SCRIPT_DIR/requirements.lock" ] && echo yes || echo no))."
 else
-    echo "[DRY-RUN] Would create/update venv at $VENV_DIR (pack=$PACK)"
+    echo "[DRY-RUN] Would create/update venv at $VENV_DIR (pack=$PACK, constraints=$([ -f "$SCRIPT_DIR/requirements.lock" ] && echo requirements.lock || echo requirements.txt))"
 fi
 
 # 3. Install Playwright browser binary (only for web/odoo/all packs)
@@ -277,7 +318,7 @@ else
     echo "[DRY-RUN] Would ensure ~/.local/share/piwd005-ai/plugins, ~/.gemini, ~/.agents/skills, ~/.claude/skills, and ~/.local/bin directories"
 fi
 
-# 5. Copy Skills (with backup + traversal-safe pruning via installed_skills.txt)
+# 5. Copy Skills (with backup + clean replace + traversal-safe pruning via installed_skills.txt)
 echo "📂 Step 4: Installing Global Skills (backing up existing targets if present)..."
 if [ "$DRY_RUN" -eq 0 ]; then
     SKILL_MANIFEST="$HOME/.local/share/piwd005-ai/installed_skills.txt"
@@ -305,46 +346,59 @@ if [ "$DRY_RUN" -eq 0 ]; then
         sname="$(basename "$skill_dir")"
         is_safe_skill_name "$sname" || continue
         echo "$sname" >> "$SKILL_MANIFEST.tmp"
-        backup_if_exists "$HOME/.gemini/config/skills/$sname"
-        backup_if_exists "$HOME/.agents/skills/$sname"
-        backup_if_exists "$HOME/.claude/skills/$sname"
-        cp -r "$skill_dir" "$HOME/.gemini/config/skills/"
-        cp -r "$skill_dir" "$HOME/.agents/skills/"
-        cp -r "$skill_dir" "$HOME/.claude/skills/"
+        for base_dir in "$HOME/.gemini/config/skills" "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+            backup_if_exists "$base_dir/$sname"
+            rm -rf "$base_dir/$sname"
+            cp -r "$skill_dir" "$base_dir/$sname"
+        done
     done
     mv "$SKILL_MANIFEST.tmp" "$SKILL_MANIFEST"
-    echo "✓ Skills installed in ~/.gemini/config/skills/, ~/.agents/skills/, and ~/.claude/skills/"
+    echo "✓ Skills installed cleanly in ~/.gemini/config/skills/, ~/.agents/skills/, and ~/.claude/skills/"
 else
     skill_count=$(find "$SCRIPT_DIR/skills" -maxdepth 1 -mindepth 1 -type d | wc -l)
-    echo "[DRY-RUN] Would back up, safely prune removed managed skills, and sync $skill_count skills to ~/.gemini, ~/.agents, and ~/.claude"
+    echo "[DRY-RUN] Would back up, cleanly replace $skill_count skills, and prune removed managed skills in ~/.gemini, ~/.agents, and ~/.claude"
 fi
 
 # 6. Copy Core Package & Plugins (canonical XDG ~/.local/share/piwd005-ai/ + Antigravity mirror)
 echo "🔌 Step 5: Installing piwd005_core, Plugins & MCP Servers..."
 SRC_HOME="$HOME/.local/share/piwd005-ai/src"
 if [ "$DRY_RUN" -eq 0 ]; then
-    mkdir -p "$SRC_HOME/piwd005_core"
     backup_if_exists "$SRC_HOME/piwd005_core"
+    rm -rf "$SRC_HOME/piwd005_core"
+    mkdir -p "$SRC_HOME/piwd005_core"
     cp -r "$SCRIPT_DIR/src/piwd005_core/"* "$SRC_HOME/piwd005_core/"
+    PACKS_HOME="$HOME/.local/share/piwd005-ai/packs"
+    backup_if_exists "$PACKS_HOME"
+    rm -rf "$PACKS_HOME"
+    mkdir -p "$PACKS_HOME"
+    cp -r "$SCRIPT_DIR/packs/"* "$PACKS_HOME/"
     for plg in super-dev memory-dev; do
         backup_if_exists "$PLUGIN_HOME/$plg"
+        rm -rf "$PLUGIN_HOME/$plg"
+        mkdir -p "$PLUGIN_HOME/$plg"
         cp -r "$SCRIPT_DIR/plugins/$plg/"* "$PLUGIN_HOME/$plg/"
         chmod +x "$PLUGIN_HOME/$plg/mcp_server.py"
         backup_if_exists "$HOME/.gemini/config/plugins/$plg"
+        rm -rf "$HOME/.gemini/config/plugins/$plg"
+        mkdir -p "$HOME/.gemini/config/plugins/$plg"
         cp -r "$SCRIPT_DIR/plugins/$plg/"* "$HOME/.gemini/config/plugins/$plg/"
         chmod +x "$HOME/.gemini/config/plugins/$plg/mcp_server.py"
     done
     if [ "$PACK" = "odoo" ] || [ "$PACK" = "all" ]; then
         backup_if_exists "$PLUGIN_HOME/odoo-dev"
+        rm -rf "$PLUGIN_HOME/odoo-dev"
+        mkdir -p "$PLUGIN_HOME/odoo-dev"
         cp -r "$SCRIPT_DIR/plugins/odoo-dev/"* "$PLUGIN_HOME/odoo-dev/"
         chmod +x "$PLUGIN_HOME/odoo-dev/mcp_server.py"
         backup_if_exists "$HOME/.gemini/config/plugins/odoo-dev"
+        rm -rf "$HOME/.gemini/config/plugins/odoo-dev"
+        mkdir -p "$HOME/.gemini/config/plugins/odoo-dev"
         cp -r "$SCRIPT_DIR/plugins/odoo-dev/"* "$HOME/.gemini/config/plugins/odoo-dev/"
         chmod +x "$HOME/.gemini/config/plugins/odoo-dev/mcp_server.py"
     fi
     echo "✓ Core package & plugins installed under ~/.local/share/piwd005-ai/ (and mirrored to ~/.gemini/config/plugins/)."
 else
-    echo "[DRY-RUN] Would back up and copy piwd005_core and plugins (super-dev, memory-dev, plus odoo-dev for odoo/all pack)"
+    echo "[DRY-RUN] Would back up and cleanly install piwd005_core and plugins (super-dev, memory-dev, plus odoo-dev for odoo/all pack)"
 fi
 
 # 7. Configure Global MCP Servers atomically
@@ -405,10 +459,13 @@ else
 fi
 
 # 8. Install CLI tools
-echo "🛠 Step 7: Installing super-dev & odoo-dev CLI Utilities to ~/.local/bin/..."
+echo "🛠 Step 7: Installing piwd, super-dev & odoo-dev CLI Utilities to ~/.local/bin/..."
 if [ "$DRY_RUN" -eq 0 ]; then
+    backup_if_exists "$HOME/.local/bin/piwd"
     backup_if_exists "$HOME/.local/bin/super-dev"
     backup_if_exists "$HOME/.local/bin/odoo-dev"
+    cp "$SCRIPT_DIR/bin/piwd" "$HOME/.local/bin/piwd"
+    chmod +x "$HOME/.local/bin/piwd"
     cp "$SCRIPT_DIR/bin/super-dev" "$HOME/.local/bin/super-dev"
     chmod +x "$HOME/.local/bin/super-dev"
     cp "$SCRIPT_DIR/bin/odoo-dev" "$HOME/.local/bin/odoo-dev"
@@ -417,13 +474,15 @@ if [ "$DRY_RUN" -eq 0 ]; then
     for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
         if [ -f "$rc" ]; then
             if ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$rc" 2>/dev/null; then
-                echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
+                backup_if_exists "$rc"
+                echo 'export PATH="$HOME/.local/bin:$PATH"  # Added by piwd005-Ai' >> "$rc"
+                echo "  ↳ Added ~/.local/bin to PATH in $rc"
             fi
         fi
     done
     echo "✓ CLI tools installed at ~/.local/bin/"
 else
-    echo "[DRY-RUN] Would install bin/super-dev and bin/odoo-dev to ~/.local/bin/"
+    echo "[DRY-RUN] Would install bin/piwd, bin/super-dev, and bin/odoo-dev to ~/.local/bin/ (and add PATH line to ~/.bashrc / ~/.zshrc if missing)"
 fi
 
 # 9. Verify & Dump Live MCP Tool Schemas
@@ -516,10 +575,13 @@ os.replace(tmp2, codex_mcp)
     echo "✓ Installed deep laws doc + Codex MCP snippet (~/.codex/mcp_servers.piwd005.toml)."
 
     if [ "$WITH_MCP_CLIENTS" -eq 1 ]; then
+        if command -v pgrep >/dev/null 2>&1 && pgrep -x claude >/dev/null 2>&1; then
+            echo "⚠ Warning: 'claude' process appears to be running; close Claude Code before editing ~/.claude.json if you see lost settings."
+        fi
         backup_if_exists "$HOME/.claude.json"
         backup_if_exists "$HOME/.codex/config.toml"
         PIWD_PACK="$PACK" "$VENV_PY" -c "
-import json, os, re, sys, tempfile
+import fcntl, json, os, re, sys, tempfile
 
 pack = os.environ.get('PIWD_PACK', 'web')
 py_exec = sys.executable
@@ -528,26 +590,36 @@ mem_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/memory-dev/mcp_s
 odoo_srv = os.path.expanduser('~/.local/share/piwd005-ai/plugins/odoo-dev/mcp_server.py')
 
 claude_cfg = os.path.expanduser('~/.claude.json')
-data = {}
-if os.path.exists(claude_cfg):
-    with open(claude_cfg, 'r', encoding='utf-8') as f:
-        raw = f.read().strip()
-        data = json.loads(raw) if raw else {}
-if not isinstance(data, dict):
-    raise SystemExit(f'Existing {claude_cfg} root is not a JSON object')
-mcps = data.setdefault('mcpServers', {})
-if pack in ('odoo', 'all'):
-    mcps['odoo-dev'] = {'command': py_exec, 'args': [odoo_srv]}
-mcps['super-dev'] = {'command': py_exec, 'args': [super_srv]}
-mcps['memory-dev'] = {'command': py_exec, 'args': [mem_srv]}
-payload = json.dumps(data, indent=2) + '\n'
-json.loads(payload)
-fd, tmp = tempfile.mkstemp(prefix='.claude_json_', dir=os.path.dirname(claude_cfg))
-with os.fdopen(fd, 'w', encoding='utf-8') as f:
-    f.write(payload)
-    f.flush()
-    os.fsync(f.fileno())
-os.replace(tmp, claude_cfg)
+lock_path = f'{claude_cfg}.lock'
+with open(lock_path, 'w', encoding='utf-8') as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    try:
+        data = {}
+        if os.path.exists(claude_cfg):
+            with open(claude_cfg, 'r', encoding='utf-8') as f:
+                raw = f.read().strip()
+                data = json.loads(raw) if raw else {}
+        if not isinstance(data, dict):
+            raise SystemExit(f'Existing {claude_cfg} root is not a JSON object')
+        mcps = data.setdefault('mcpServers', {})
+        if pack in ('odoo', 'all'):
+            mcps['odoo-dev'] = {'command': py_exec, 'args': [odoo_srv]}
+        mcps['super-dev'] = {'command': py_exec, 'args': [super_srv]}
+        mcps['memory-dev'] = {'command': py_exec, 'args': [mem_srv]}
+        payload = json.dumps(data, indent=2) + '\n'
+        json.loads(payload)
+        fd, tmp = tempfile.mkstemp(prefix='.claude_json_', dir=os.path.dirname(claude_cfg))
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, claude_cfg)
+    finally:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+try:
+    os.unlink(lock_path)
+except OSError:
+    pass
 
 def _strip_block(text, begin_m, end_m):
     lines = text.splitlines(keepends=True)
@@ -683,6 +755,13 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo "🎉 DRY-RUN COMPLETE: No files were modified."
 else
     echo "🎉 SUCCESS: piwd005-Ai Developer Suite installed and verified (pack=$PACK)!"
+    echo "Files/directories managed:"
+    echo "  - Venv, core, plugins, docs: ~/.local/share/piwd005-ai/{venv,src,plugins,docs,installed_skills.txt}"
+    echo "  - CLI binaries:              ~/.local/bin/{super-dev,odoo-dev} (PATH in ~/.bashrc / ~/.zshrc if added)"
+    echo "  - Skills:                    ~/.gemini/config/skills/, ~/.agents/skills/, ~/.claude/skills/"
+    echo "  - Antigravity/Codex MCP:     ~/.gemini/config/mcp_config.json, ~/.gemini/antigravity/mcp/, ~/.codex/mcp_servers.piwd005.toml"
+    [ "$WITH_MCP_CLIENTS" -eq 1 ] && echo "  - MCP client configs:        ~/.claude.json, ~/.codex/config.toml"
+    [ "$WITH_RULES" -eq 1 ] && echo "  - Client rules:              ~/.gemini/GEMINI.md, ~/.gemini/config/{GEMINI,AGENTS}.md, ~/.codex/AGENTS.md, ~/.claude/CLAUDE.md"
     echo "Backups (if any pre-existing files existed): $BACKUP_ROOT"
 fi
 echo "=========================================================="

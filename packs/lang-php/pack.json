@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-php",
+  "name": "PHP Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "PHP, Laravel, CodeIgniter, and Symfony adapter with php -l, PHPStan, PHPUnit/Artisan, and composer audit.",
+  "detect": {
+    "files": ["composer.json", "artisan", "spark"],
+    "extensions": [".php"],
+    "markers": ["laravel/", "symfony/", "codeigniter"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [["php", "-l"]],
+    "typecheck": [["vendor/bin/phpstan", "analyse"]],
+    "test": [["php", "artisan", "test"], ["vendor/bin/phpunit"]],
+    "audit_deps": [["composer", "audit"]]
+  },
+  "skills": ["laravel-senior-architect", "codeigniter-senior-dev", "owasp-security-auditor"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_sec_audit"],
+  "databases": [],
+  "priority": 15
+}

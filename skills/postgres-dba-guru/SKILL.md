@@ -1,6 +1,6 @@
 ---
 name: postgres-dba-guru
-description: "Principal PostgreSQL DBA: foreign-key B-tree indexing, composite/partial indexes, EXPLAIN (ANALYZE, BUFFERS) tuning, deadlock-safe SELECT FOR UPDATE ordering, keyset pagination, and zero-downtime DDL."
+description: "Principal PostgreSQL DBA: foreign-key B-tree indexing, composite/partial indexes, EXPLAIN (ANALYZE, BUFFERS) tuning, deadlock-safe SELECT FOR UPDATE ordering, keyset pagination, and zero-downtime DDL. Use when tuning PostgreSQL queries, FK indexes, keyset pagination, or deadlocks."
 ---
 
 # Principal PostgreSQL DBA Standard

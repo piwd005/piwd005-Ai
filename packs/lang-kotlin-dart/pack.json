@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-kotlin-dart",
+  "name": "Kotlin & Dart Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "Android Kotlin/Gradle and Flutter/Dart language adapter.",
+  "detect": {
+    "files": ["pubspec.yaml", "gradlew", "settings.gradle.kts"],
+    "extensions": [".kt", ".kts", ".dart"],
+    "markers": ["flutter", "compose", "androidx"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [["dart", "analyze"]],
+    "typecheck": [],
+    "test": [["flutter", "test"], ["./gradlew", "test"]],
+    "audit_deps": []
+  },
+  "skills": ["android-kotlin-compose", "android-compose-architect", "android-security-hardening", "android-super-senior"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_sec_audit"],
+  "databases": [],
+  "priority": 19
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Universal Super-Dev Polyglot MCP Server (20 automated tools across all stacks)."""
+"""Universal Super-Dev Polyglot MCP Server (21 automated tools across all stacks)."""
 
 import os
 import sys
@@ -95,10 +95,12 @@ def super_verify(path: str = ".", run_tests: bool = False) -> str:
     ok, msg = security_guard.validate_dir_or_file(path)
     if not ok:
         return msg
-    if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
-        return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1 (or run super-dev verify --run-tests in CLI)."
+    if run_tests:
+        blk = audit_log.require_approval("super_verify --run-tests", approval_env="PIWD005_ALLOW_MCP_TEST_EXEC")
+        if blk:
+            return blk
     tier = "mutating" if run_tests else "verify"
-    return audit_log.audited_call("super_verify", tier, super_engine.super_verify, msg, run_tests=run_tests, target=path)
+    return audit_log.audited_call("super_verify", tier, super_engine.super_verify, msg, run_tests=run_tests, approve_tests=run_tests, target=path)
 
 
 @server.tool()
@@ -178,9 +180,11 @@ def super_audit_report(path: str = ".", out_docx: Optional[str] = None, url: Opt
     ok, msg = security_guard.validate_dir_or_file(path)
     if not ok:
         return msg
-    if run_tests and os.environ.get("PIWD005_ALLOW_MCP_TEST_EXEC") != "1":
-        return "Safety Block: Executing repository test suites via MCP requires PIWD005_ALLOW_MCP_TEST_EXEC=1."
-    return audit_log.audited_call("super_audit_report", "mutating", super_engine.super_audit_report, msg, out_docx=out_docx, url=url, run_tests=run_tests, target=path)
+    if run_tests:
+        blk = audit_log.require_approval("super_audit_report --run-tests", approval_env="PIWD005_ALLOW_MCP_TEST_EXEC")
+        if blk:
+            return blk
+    return audit_log.audited_call("super_audit_report", "mutating", super_engine.super_audit_report, msg, out_docx=out_docx, url=url, run_tests=run_tests, approve_tests=run_tests, target=path)
 
 
 @server.tool()
@@ -232,6 +236,10 @@ def super_blueprint(
 @server.tool()
 def super_test_gen(source_file: str, output_path: Optional[str] = None) -> str:
     """Generate starter unit test skeletons for Python (pytest), PHP (Laravel/PHPUnit), or TypeScript/JS."""
+    if output_path:
+        blk = audit_log.require_approval("super_test_gen write", approval_env="PIWD005_APPROVE_MUTATING")
+        if blk:
+            return blk
     return audit_log.audited_call("super_test_gen", "mutating" if output_path else "read", super_engine.super_test_gen, source_file, output_path=output_path, target=source_file)
 
 

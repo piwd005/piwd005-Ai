@@ -1,6 +1,6 @@
 ---
 name: microservices-event-driven
-description: Principal standards for Event-Driven Architecture, Transactional Outbox pattern, Message Brokers (RabbitMQ/Kafka/Redis), and Distributed Sagas in Enterprise Systems.
+description: Principal standards for Event-Driven Architecture, Transactional Outbox pattern, Message Brokers (RabbitMQ/Kafka/Redis), and Distributed Sagas in Enterprise Systems. Use when designing transactional outbox, queues, or distributed sagas.
 ---
 
 # Microservices & Event-Driven Architecture (EDA) Standards

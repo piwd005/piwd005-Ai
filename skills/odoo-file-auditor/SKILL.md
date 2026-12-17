@@ -1,6 +1,6 @@
 ---
 name: odoo-file-auditor
-description: "Principal-grade Deep File Inspector for Odoo Addons. Audits Python files via AST for unparameterized SQL, insecure sudo(), compute loops, and missing super(); validates CSV security access rights (ir.model.access.csv); checks XML views for unescaped entities, deprecated tags, and bad XPaths; validates Excel/CSV data files."
+description: "Principal-grade Deep File Inspector for Odoo Addons. Audits Python files via AST for unparameterized SQL, insecure sudo(), compute loops, and missing super(); validates CSV security access rights (ir.model.access.csv); checks XML views for unescaped entities, deprecated tags, and bad XPaths; validates Excel/CSV data files. Use when inspecting individual Odoo Python, XML, or CSV files for defects."
 ---
 
 # Odoo File-Level Deep Inspector (Principal Standard)

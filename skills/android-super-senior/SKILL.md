@@ -1,6 +1,6 @@
 ---
 name: android-super-senior
-description: "Senior Android Kotlin Engineer: Clean Architecture (Domain/Data/UI), Coroutines & structured concurrency, Hilt DI, Room migrations, Retrofit/OkHttp timeouts, WorkManager background sync, and unit/UI testing."
+description: "Senior Android Kotlin Engineer: Clean Architecture (Domain/Data/UI), Coroutines & structured concurrency, Hilt DI, Room migrations, Retrofit/OkHttp timeouts, WorkManager background sync, and unit/UI testing. Use when building Android Kotlin domain/data layers, Room migrations, or Hilt DI."
 ---
 
 # Senior Android Kotlin Engineering Standard

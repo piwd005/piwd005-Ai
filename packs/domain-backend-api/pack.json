@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "domain-backend-api",
+  "name": "Backend API & Services Pack",
+  "category": "domain",
+  "version": "1.0.0",
+  "description": "REST/gRPC/GraphQL API engineering, SLO probing, and service architecture checks.",
+  "detect": {
+    "files": ["openapi.yaml", "openapi.json", "swagger.json"],
+    "extensions": [],
+    "markers": ["fastapi", "django", "express", "nestjs", "gin-gonic", "axum", "laravel/", "symfony/", "spring-boot"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [],
+    "typecheck": [],
+    "test": [],
+    "audit_deps": []
+  },
+  "skills": ["fullstack-architect", "fastapi-backend", "microservices-event-driven", "postgres-dba-guru", "architecture-rfc-and-scaling"],
+  "mcp_tools": ["super_api_test", "super_api_suite", "super_slo_probe", "super_db_check"],
+  "databases": [],
+  "priority": 25
+}

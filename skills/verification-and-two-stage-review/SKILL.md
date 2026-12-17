@@ -4,6 +4,7 @@ description: >
   Adversarial pre-mortem thinking, isolated two-stage review (Spec Compliance
   then Code Quality/Security), and fresh post-edit verification gate before
   claiming any task is complete.
+  Use when verifying spec compliance, code quality, and fresh test proof.
 license: MIT
 ---
 

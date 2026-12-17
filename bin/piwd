@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""piwd — Modular multi-language engineering CLI for Piwd005-Ai."""
+
+import os
+import sys
+from pathlib import Path
+
+_VENV_PY = Path.home() / ".local" / "share" / "piwd005-ai" / "venv" / "bin" / "python3"
+if (
+    _VENV_PY.is_file()
+    and os.access(_VENV_PY, os.X_OK)
+    and Path(sys.executable).resolve() != _VENV_PY.resolve()
+    and os.environ.get("PIWD_NO_VENV_REEXEC") != "1"
+):
+    os.execv(str(_VENV_PY), [str(_VENV_PY), __file__, *sys.argv[1:]])
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_CANDIDATES = [
+    _SCRIPT_DIR.parent / "src",
+    Path.home() / ".local" / "share" / "piwd005-ai" / "src",
+]
+for _src in _CANDIDATES:
+    if (_src / "piwd005_core").is_dir():
+        sys.path.insert(0, str(_src))
+        break
+
+from piwd005_core.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(main())

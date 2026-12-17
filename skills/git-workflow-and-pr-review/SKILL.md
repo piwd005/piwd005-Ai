@@ -1,6 +1,6 @@
 ---
 name: git-workflow-and-pr-review
-description: "Principal Engineering Git workflows & Code Review mastery: high-signal PR reviews, git bisect root-cause debugging, safe rebase/cherry-pick/hotfix strategies, semantic versioning, and zero-regression release checklists."
+description: "Principal Engineering Git workflows & Code Review mastery: high-signal PR reviews, git bisect root-cause debugging, safe rebase/cherry-pick/hotfix strategies, semantic versioning, and zero-regression release checklists. Use when reviewing PRs, running git bisect, or preparing releases."
 ---
 
 # Principal Git Workflows & Code Review Standard

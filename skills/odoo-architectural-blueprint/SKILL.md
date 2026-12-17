@@ -1,6 +1,6 @@
 ---
 name: odoo-architectural-blueprint
-description: "Principal-grade Architectural Blueprint, State Machine, ER Modeling, and Implementation Pre-Flight Designer for Odoo 19 & 20. Generates complete visual state diagrams, ER schemas, double-entry financial impact matrices, and interactive button traceability before writing code."
+description: "Principal-grade Architectural Blueprint, State Machine, ER Modeling, and Implementation Pre-Flight Designer for Odoo 19 & 20. Generates complete visual state diagrams, ER schemas, double-entry financial impact matrices, and interactive button traceability before writing code. Use when mapping Odoo models, state machines, and ledger impact before coding."
 ---
 
 # Odoo Architectural Blueprint & Pre-Flight Design (Principal Standard)

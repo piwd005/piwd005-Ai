@@ -86,6 +86,9 @@ def odoo_read_file(file_path: str, max_rows: int = 20, max_pages: int = 15) -> s
 @server.tool()
 def odoo_scaffold_module(addon_name: str, target_dir: str = ".", odoo_version: str = "19.0", model_name: str = "") -> str:
     """Scaffold a production-grade Odoo 19/20 addon module with models, views, security, and tests."""
+    blk = audit_log.require_approval("odoo_scaffold_module", approval_env="PIWD005_APPROVE_MUTATING")
+    if blk:
+        return blk
     return audit_log.audited_call("odoo_scaffold_module", "mutating", generators.odoo_scaffold_module, addon_name=addon_name, target_dir=target_dir, odoo_version=odoo_version, model_name=model_name, target=addon_name)
 
 
@@ -150,12 +153,18 @@ def odoo_doctor(host: str = "localhost", rpc_port: int = 8069) -> str:
 @server.tool()
 def odoo_docgen(module_path: str, output_path: Optional[str] = None, overwrite: bool = False) -> str:
     """Auto-generate technical markdown documentation for an authorized Odoo module without overwriting README.md by default."""
+    blk = audit_log.require_approval("odoo_docgen", approval_env="PIWD005_APPROVE_MUTATING")
+    if blk:
+        return blk
     return audit_log.audited_call("odoo_docgen", "mutating", generators.odoo_docgen, module_path, output_path=output_path, overwrite=overwrite, target=module_path)
 
 
 @server.tool()
 def odoo_generate_tests(model_path: str, output_path: Optional[str] = None, overwrite: bool = False) -> str:
     """Auto-generate Odoo TransactionCase unit tests matching the model's real AST fields, states, and action methods."""
+    blk = audit_log.require_approval("odoo_generate_tests", approval_env="PIWD005_APPROVE_MUTATING")
+    if blk:
+        return blk
     return audit_log.audited_call("odoo_generate_tests", "mutating", generators.odoo_generate_tests, model_path, output_path=output_path, overwrite=overwrite, target=model_path)
 
 

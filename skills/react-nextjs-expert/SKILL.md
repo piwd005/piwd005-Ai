@@ -1,6 +1,6 @@
 ---
 name: react-nextjs-expert
-description: "Senior React 19 & Next.js App Router Engineer: Server Components vs client leaves, Server Actions validation, Suspense streaming, TypeScript strictness, Core Web Vitals (LCP/INP/CLS), and WCAG 2.2 accessibility."
+description: "Senior React 19 & Next.js App Router Engineer: Server Components vs client leaves, Server Actions validation, Suspense streaming, TypeScript strictness, Core Web Vitals (LCP/INP/CLS), and WCAG 2.2 accessibility. Use when building React 19 / Next.js App Router components and Server Actions."
 ---
 
 # Senior React 19 & Next.js App Router Standard

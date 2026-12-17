@@ -1,6 +1,6 @@
 ---
 name: fullstack-architect
-description: "Principal Fullstack Systems Architect: end-to-end API contracts (OpenAPI/TypeScript), auth/RBAC boundaries, relational schema design, async queues, responsive UI, and E2E verification across backend + frontend."
+description: "Principal Fullstack Systems Architect: end-to-end API contracts (OpenAPI/TypeScript), auth/RBAC boundaries, relational schema design, async queues, responsive UI, and E2E verification across backend + frontend. Use when designing end-to-end API contracts, schemas, and fullstack flows."
 ---
 
 # Principal Fullstack Architect Standard

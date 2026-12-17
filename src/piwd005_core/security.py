@@ -381,6 +381,37 @@ def _is_local_host(host: str) -> bool:
     return host.lower() in ("localhost", "127.0.0.1", "::1")
 
 
+def _allowed_local_ports() -> Optional[set[int]]:
+    raw = os.environ.get("PIWD005_LOCAL_PORTS", "").strip()
+    if not raw:
+        return None
+    ports: set[int] = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if tok.isdigit():
+            p = int(tok)
+            if 1 <= p <= 65535:
+                ports.add(p)
+    return ports
+
+
+def _local_host_allowed(port: Optional[int] = None, allow_local: bool = False) -> bool:
+    if allow_local:
+        return True
+    raw_flag = os.environ.get("PIWD005_ALLOW_LOCAL")
+    if raw_flag == "0":
+        return False
+    allowed_ports = _allowed_local_ports()
+    if raw_flag == "1":
+        if allowed_ports is None:
+            return True
+        return port is not None and port in allowed_ports
+    # Default: localhost is disabled unless PIWD005_ALLOW_LOCAL=1 or port is in PIWD005_LOCAL_PORTS
+    if allowed_ports is not None and port is not None and port in allowed_ports:
+        return True
+    return False
+
+
 def _allowed_hosts(extra_env: str = "PIWD005_ALLOWED_HOSTS") -> set[str]:
     hosts = set()
     for var in ("PIWD005_ALLOWED_HOSTS", "PIWD005_ODOO_HOSTS", "PIWD005_DB_HOSTS", extra_env):
@@ -390,17 +421,17 @@ def _allowed_hosts(extra_env: str = "PIWD005_ALLOWED_HOSTS") -> set[str]:
     return hosts
 
 
-def _is_prohibited_ip(ip_obj: ipaddress._BaseAddress) -> Optional[str]:
+def _is_prohibited_ip(ip_obj: ipaddress._BaseAddress, allow_local: bool = False, port: Optional[int] = None) -> Optional[str]:
     """Return reason string if IP is link-local, metadata, CGNAT, reserved, private, or mapped."""
     mapped = getattr(ip_obj, "ipv4_mapped", None)
     if mapped is not None:
-        return _is_prohibited_ip(mapped)
+        return _is_prohibited_ip(mapped, allow_local=allow_local, port=port)
     if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified or ip_obj.is_reserved:
         return f"Resolved IP {ip_obj} is link-local/restricted."
     if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in ipaddress.IPv4Network("100.64.0.0/10"):
         return f"Resolved IP {ip_obj} is in carrier-grade NAT range (100.64.0.0/10)."
-    if ip_obj.is_loopback and os.environ.get("PIWD005_ALLOW_LOCAL", "1") == "0":
-        return "Localhost connections disabled (PIWD005_ALLOW_LOCAL=0)."
+    if ip_obj.is_loopback and not _local_host_allowed(port=port, allow_local=allow_local):
+        return "Localhost connections disabled by default (set PIWD005_ALLOW_LOCAL=1 or PIWD005_LOCAL_PORTS)."
     if ip_obj.is_private and not ip_obj.is_loopback:
         return f"Private network IP {ip_obj} requires explicit allowlisting."
     return None
@@ -442,7 +473,13 @@ def _pin_host_resolution(initial_host: str, initial_ip: Optional[str]):
         _PINNED_DNS_MAP.reset(token)
 
 
-def _resolve_validated_ip(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> Tuple[bool, str, Optional[str]]:
+def _resolve_validated_ip(
+    host: str,
+    allowlist_env: str = "PIWD005_ALLOWED_HOSTS",
+    default_local: bool = False,
+    port: Optional[int] = None,
+    allow_local: bool = False,
+) -> Tuple[bool, str, Optional[str]]:
     """Resolve host once, reject any prohibited IP, and return the pinned IP."""
     if not host or len(host) > 255 or any(c in host for c in (" ", "/", "@", "\n", "\r", "\t")):
         return False, "Security Block: Invalid hostname.", None
@@ -450,13 +487,14 @@ def _resolve_validated_ip(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS
     if hl in ("169.254.169.254", "metadata.google.internal", "metadata", "0.0.0.0") or hl.endswith(".internal"):
         if hl not in _allowed_hosts(allowlist_env):
             return False, f"Security Block: Host '{host}' is blocked (metadata/internal).", None
-    if default_local and _is_local_host(hl) and os.environ.get("PIWD005_ALLOW_LOCAL", "1") != "0":
+    eff_local = allow_local or _local_host_allowed(port=port, allow_local=False)
+    if _is_local_host(hl) and (default_local or eff_local) and eff_local:
         return True, host, ("127.0.0.1" if hl in ("localhost", "127.0.0.1") else "::1")
     explicit = hl in _allowed_hosts(allowlist_env)
     try:
         literal_ip = ipaddress.ip_address(hl.split("%", 1)[0])
         if not explicit:
-            reason = _is_prohibited_ip(literal_ip)
+            reason = _is_prohibited_ip(literal_ip, allow_local=eff_local, port=port)
             if reason:
                 return False, f"Security Block: {reason} ({allowlist_env}).", None
         return True, host, str(literal_ip)
@@ -471,7 +509,7 @@ def _resolve_validated_ip(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS
                 first_ip = ip_str
             if not explicit:
                 ip = ipaddress.ip_address(ip_str)
-                reason = _is_prohibited_ip(ip)
+                reason = _is_prohibited_ip(ip, allow_local=eff_local, port=port)
                 if reason:
                     return False, f"Security Block: {reason} ({allowlist_env}).", None
         if first_ip is None:
@@ -483,9 +521,15 @@ def _resolve_validated_ip(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS
         return False, f"Security Block: Could not resolve host '{host}'.", None
 
 
-def validate_host(host: str, allowlist_env: str = "PIWD005_ALLOWED_HOSTS", default_local: bool = True) -> Tuple[bool, str]:
+def validate_host(
+    host: str,
+    allowlist_env: str = "PIWD005_ALLOWED_HOSTS",
+    default_local: bool = False,
+    port: Optional[int] = None,
+    allow_local: bool = False,
+) -> Tuple[bool, str]:
     """Validate host against metadata blocklist, private IP checks, and explicit allowlists."""
-    ok, msg, _ = _resolve_validated_ip(host, allowlist_env=allowlist_env, default_local=default_local)
+    ok, msg, _ = _resolve_validated_ip(host, allowlist_env=allowlist_env, default_local=default_local, port=port, allow_local=allow_local)
     return ok, msg
 
 
@@ -570,8 +614,10 @@ def validate_pg_dsn(target: str) -> Tuple[bool, str, Dict[str, object]]:
     if not endpoints:
         endpoints = ["localhost"]
 
+    raw_port = str(params.get("port") or "").strip()
+    pg_port = int(raw_port) if raw_port.isdigit() else 5432
     for ep in endpoints:
-        ok_ep, ep_msg = validate_host(ep, allowlist_env="PIWD005_DB_HOSTS", default_local=True)
+        ok_ep, ep_msg = validate_host(ep, allowlist_env="PIWD005_DB_HOSTS", default_local=True, port=pg_port)
         if not ok_ep:
             return False, ep_msg, {}
 
@@ -583,7 +629,7 @@ def validate_pg_dsn(target: str) -> Tuple[bool, str, Dict[str, object]]:
     return True, endpoints[0], conn_kwargs
 
 
-def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:
+def validate_url(url: str, for_credentials: bool = False, allow_local: bool = False) -> Tuple[bool, str]:
     """Validate URL scheme, length, host, and TLS requirements for credential submission."""
     if not url or len(url) > MAX_URL_LEN:
         return False, f"Security Block: URL missing or exceeds {MAX_URL_LEN} characters."
@@ -596,19 +642,23 @@ def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:
         return False, "Security Block: Embedded URL userinfo credentials are not permitted."
 
     host = parsed.hostname.lower()
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False, "Security Block: Invalid URL port."
     if for_credentials:
-        is_local = _is_local_host(host) and os.environ.get("PIWD005_ALLOW_LOCAL", "1") != "0"
+        is_local = _is_local_host(host) and _local_host_allowed(port=port, allow_local=allow_local)
         explicit = host in _allowed_hosts("PIWD005_ODOO_HOSTS")
         if not (is_local or explicit):
-            return False, f"Security Block: Refusing to submit credentials to unapproved host '{host}'. Set PIWD005_ODOO_HOSTS to allow."
+            return False, f"Security Block: Refusing to submit credentials to unapproved host '{host}'. Set PIWD005_ODOO_HOSTS or PIWD005_ALLOW_LOCAL=1."
         if not is_local and parsed.scheme != "https":
             return False, "Security Block: Remote credential submission requires HTTPS."
-        ok_cred_host, msg_cred_host = validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS", default_local=True)
+        ok_cred_host, msg_cred_host = validate_host(host, allowlist_env="PIWD005_ODOO_HOSTS", default_local=True, port=port, allow_local=allow_local)
         if not ok_cred_host:
             return False, msg_cred_host
         return True, url
 
-    ok, msg = validate_host(host, default_local=True)
+    ok, msg = validate_host(host, default_local=True, port=port, allow_local=allow_local)
     if not ok:
         return False, msg
     return True, url
@@ -617,21 +667,24 @@ def validate_url(url: str, for_credentials: bool = False) -> Tuple[bool, str]:
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Custom urllib redirect handler that revalidates and pins every redirect destination."""
 
-    def __init__(self, for_credentials: bool = False, pin_map: Optional[Dict[str, str]] = None):
+    def __init__(self, for_credentials: bool = False, pin_map: Optional[Dict[str, str]] = None, allow_local: bool = False):
         self.for_credentials = for_credentials
         self.pin_map = pin_map if pin_map is not None else {}
+        self.allow_local = allow_local
         self.hops = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self.hops += 1
         if self.hops > MAX_REDIRECTS:
             raise urllib.error.URLError(f"Security Block: Exceeded max redirect limit ({MAX_REDIRECTS}).")
-        ok, err_or_url = validate_url(newurl, for_credentials=self.for_credentials)
+        ok, err_or_url = validate_url(newurl, for_credentials=self.for_credentials, allow_local=self.allow_local)
         if not ok:
             raise urllib.error.URLError(err_or_url)
-        rhost = (urlparse(newurl).hostname or "").lower().rstrip(".")
+        rparsed = urlparse(newurl)
+        rhost = (rparsed.hostname or "").lower().rstrip(".")
+        rport = rparsed.port or (443 if rparsed.scheme == "https" else 80)
         if rhost and rhost not in self.pin_map:
-            ok_ip, _, pinned_ip = _resolve_validated_ip(rhost, default_local=True)
+            ok_ip, _, pinned_ip = _resolve_validated_ip(rhost, default_local=True, port=rport, allow_local=self.allow_local)
             if ok_ip and pinned_ip:
                 self.pin_map[rhost] = pinned_ip
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -650,9 +703,10 @@ def safe_http_request(
     timeout: int = 15,
     max_bytes: int = MAX_HTTP_BYTES,
     allow_mutating: bool = False,
+    allow_local: bool = False,
 ) -> Tuple[int, Dict[str, str], str]:
-    """Perform SSRF-validated, DNS-pinned, redirect-checked, byte-bounded HTTP request."""
-    ok_url, url_msg = validate_url(url)
+    """Perform SSRF-validated, DNS-pinned, proxy-disabled, redirect-checked, byte-bounded HTTP request."""
+    ok_url, url_msg = validate_url(url, allow_local=allow_local)
     if not ok_url:
         raise ValueError(url_msg)
 
@@ -665,8 +719,10 @@ def safe_http_request(
             "Pass allow_mutating=True or set PIWD005_ALLOW_MUTATING_HTTP=1."
         )
 
-    parsed_host = (urlparse(url).hostname or "").lower().rstrip(".")
-    ok_ip, ip_msg, pinned_ip = _resolve_validated_ip(parsed_host, default_local=True)
+    parsed = urlparse(url)
+    parsed_host = (parsed.hostname or "").lower().rstrip(".")
+    parsed_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    ok_ip, ip_msg, pinned_ip = _resolve_validated_ip(parsed_host, default_local=True, port=parsed_port, allow_local=allow_local)
     if not ok_ip:
         raise ValueError(ip_msg)
 
@@ -674,7 +730,10 @@ def safe_http_request(
     req_data = data.encode("utf-8") if data else None
     req = urllib.request.Request(url, data=req_data, headers=eff_headers, method=eff_method)
     with _pin_host_resolution(parsed_host, pinned_ip) as pin_map:
-        opener = urllib.request.build_opener(_ValidatingRedirectHandler(pin_map=pin_map))
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _ValidatingRedirectHandler(pin_map=pin_map, allow_local=allow_local),
+        )
         with opener.open(req, timeout=timeout) as resp:
             raw = resp.read(max_bytes)
             text = raw.decode("utf-8", errors="replace")
@@ -758,18 +817,19 @@ _SAFE_GIT_IDENTITY_VARS = frozenset({
     "GIT_COMMITTER_NAME",
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
+    "PWD",
 })
 
 
 def sanitized_subprocess_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """Return process env with credentials/DB/Redis URLs stripped while preserving safe Git identity vars."""
+    """Return process env with credentials/DB/Redis URLs stripped while preserving safe Git identity vars and PWD."""
     if os.environ.get("PIWD005_PRESERVE_TEST_ENV") == "1":
         env = dict(os.environ)
     else:
         env = {}
         for k, v in os.environ.items():
             ku = k.upper()
-            if ku in _SAFE_GIT_IDENTITY_VARS:
+            if ku in _SAFE_GIT_IDENTITY_VARS and not _INLINE_CRED_URI_RE.search(v or ""):
                 env[k] = v
                 continue
             if _SENSITIVE_ENV_KEY_RE.search(ku) or _INLINE_CRED_URI_RE.search(v or ""):

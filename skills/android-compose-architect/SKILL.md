@@ -1,6 +1,6 @@
 ---
 name: android-compose-architect
-description: "Senior Android Jetpack Compose UI Architect: unidirectional data flow (UDF), StateFlow/collectAsStateWithLifecycle, Navigation Compose type-safe routes, Material 3 theming, recomposition stability, and adaptive layouts."
+description: "Senior Android Jetpack Compose UI Architect: unidirectional data flow (UDF), StateFlow/collectAsStateWithLifecycle, Navigation Compose type-safe routes, Material 3 theming, recomposition stability, and adaptive layouts. Use when designing Jetpack Compose UIs, navigation, or adaptive Android layouts."
 ---
 
 # Android Jetpack Compose Architecture Standard

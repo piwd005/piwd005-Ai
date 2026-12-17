@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-csharp",
+  "name": "C# & .NET Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": ".NET / C# adapter supporting dotnet build, dotnet test, and vulnerable package listing.",
+  "detect": {
+    "files": ["*.csproj", "*.sln"],
+    "extensions": [".cs"],
+    "markers": []
+  },
+  "commands": {
+    "build": [["dotnet", "build", "--nologo"]],
+    "lint": [["dotnet", "format", "--verify-no-changes"]],
+    "typecheck": [],
+    "test": [["dotnet", "test"]],
+    "audit_deps": [["dotnet", "list", "package", "--vulnerable"]]
+  },
+  "skills": ["clean-architecture-polyglot", "owasp-security-auditor"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify"],
+  "databases": [],
+  "priority": 16
+}

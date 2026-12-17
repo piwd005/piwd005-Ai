@@ -1,6 +1,6 @@
 ---
 name: architecture-rfc-and-scaling
-description: "Staff/Principal Systems Architecture, RFC/ADR authoring, and high-scale distributed backend design: caching strategies, idempotency keys, rate limiting, read replicas, async queues, circuit breakers, SLOs/SLIs, and trade-off matrices."
+description: "Staff/Principal Systems Architecture, RFC/ADR authoring, and high-scale distributed backend design: caching strategies, idempotency keys, rate limiting, read replicas, async queues, circuit breakers, SLOs/SLIs, and trade-off matrices. Use when writing RFCs/ADRs or designing high-scale distributed backends."
 ---
 
 # Staff Systems Architecture, RFCs & High-Scale Patterns

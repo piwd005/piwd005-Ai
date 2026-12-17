@@ -4,6 +4,7 @@ description: >
   Strict Red-Green-Refactor test-first implementation discipline: write a failing
   test or assertion before new production code, watch it fail, implement the minimal
   root-cause fix, and refactor only while green.
+  Use when implementing features or fixes with Red-Green-Refactor TDD.
 license: MIT
 ---
 

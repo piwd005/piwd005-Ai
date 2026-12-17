@@ -1,0 +1,365 @@
+[
+  {
+    "id": "pack-python-fastapi",
+    "category": "pack_adapter",
+    "language": "python",
+    "files": {
+      "pyproject.toml": "[project]\nname = \"svc\"\ndependencies = [\"fastapi\", \"psycopg[binary]\"]\n",
+      "tests/test_health.py": "def test_ok():\n    assert True\n"
+    },
+    "expect_packs": ["lang-python", "domain-backend-api", "domain-security-db"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "Python"
+  },
+  {
+    "id": "pack-typescript-nextjs",
+    "category": "pack_adapter",
+    "language": "typescript",
+    "files": {
+      "package.json": "{\"name\":\"web\",\"scripts\":{\"build\":\"next build\",\"lint\":\"eslint .\",\"test\":\"vitest run\"},\"dependencies\":{\"next\":\"15.0.0\",\"react\":\"19.0.0\"}}",
+      "tsconfig.json": "{\"compilerOptions\":{\"strict\":true}}"
+    },
+    "expect_packs": ["lang-typescript", "domain-frontend-web"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "TypeScript / JavaScript"
+  },
+  {
+    "id": "pack-go-service",
+    "category": "pack_adapter",
+    "language": "go",
+    "files": {
+      "go.mod": "module example.com/orders\ngo 1.23\nrequire github.com/gin-gonic/gin v1.10.0\n",
+      "main.go": "package main\nfunc main() {}\n"
+    },
+    "expect_packs": ["lang-go", "domain-backend-api"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "Go"
+  },
+  {
+    "id": "pack-rust-axum",
+    "category": "pack_adapter",
+    "language": "rust",
+    "files": {
+      "Cargo.toml": "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n[dependencies]\naxum = \"0.7\"\ntokio = \"1\"\n",
+      "src/main.rs": "fn main() {}\n"
+    },
+    "expect_packs": ["lang-rust", "domain-backend-api"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "Rust"
+  },
+  {
+    "id": "pack-java-spring",
+    "category": "pack_adapter",
+    "language": "java",
+    "files": {
+      "pom.xml": "<project><dependencies><dependency><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>",
+      "src/App.java": "public class App {}"
+    },
+    "expect_packs": ["lang-java", "domain-backend-api"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "Java / JVM"
+  },
+  {
+    "id": "pack-php-laravel",
+    "category": "pack_adapter",
+    "language": "php",
+    "files": {
+      "artisan": "#!/usr/bin/env php\n",
+      "composer.json": "{\"require\":{\"laravel/framework\":\"^11.0\"}}",
+      "routes/web.php": "<?php\nRoute::get('/health', fn() => 'ok');\n"
+    },
+    "expect_packs": ["lang-php", "domain-backend-api"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "PHP"
+  },
+  {
+    "id": "pack-csharp-dotnet",
+    "category": "pack_adapter",
+    "language": "csharp",
+    "files": {
+      "Api.csproj": "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>",
+      "Controllers/OrdersController.cs": "public class OrdersController {}\n"
+    },
+    "expect_packs": ["lang-csharp"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "C# / .NET"
+  },
+  {
+    "id": "pack-ruby-rails",
+    "category": "pack_adapter",
+    "language": "ruby",
+    "files": {
+      "Gemfile": "source 'https://rubygems.org'\ngem 'rails', '~> 7.1'\n",
+      "app.rb": "class App; end\n"
+    },
+    "expect_packs": ["lang-ruby"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "Ruby"
+  },
+  {
+    "id": "pack-cpp-cmake",
+    "category": "pack_adapter",
+    "language": "cpp",
+    "files": {
+      "CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(parser)\n",
+      "main.cpp": "int main() { return 0; }\n"
+    },
+    "expect_packs": ["lang-cpp"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "C / C++"
+  },
+  {
+    "id": "pack-flutter-dart",
+    "category": "pack_adapter",
+    "language": "dart",
+    "files": {
+      "pubspec.yaml": "name: wallet_app\ndependencies:\n  flutter:\n    sdk: flutter\n",
+      "lib/main.dart": "class WalletApp {}\n"
+    },
+    "expect_packs": ["lang-kotlin-dart", "domain-mobile"],
+    "forbid_packs": ["platform-odoo"],
+    "expect_adapter": "Flutter / Dart"
+  },
+  {
+    "id": "pack-odoo-platform-scoped",
+    "category": "pack_adapter",
+    "language": "odoo",
+    "files": {
+      "__manifest__.py": "{'name': 'Custom Sales', 'depends': ['sale']}\n",
+      "models/sale.py": "class SaleOrder:\n    pass\n"
+    },
+    "expect_packs": ["platform-odoo"],
+    "forbid_packs": []
+  },
+  {
+    "id": "ast-python-fastapi",
+    "category": "ast",
+    "language": "python",
+    "filename": "app.py",
+    "content": "from fastapi import APIRouter\nrouter = APIRouter()\nclass InvoiceModel(BaseModel):\n    id: int\n@router.post('/invoices')\nasync def create_invoice(req):\n    return req\n",
+    "expect_symbols": ["create_invoice", "InvoiceModel"],
+    "expect_imports": ["fastapi"],
+    "expect_endpoints": ["POST /invoices"]
+  },
+  {
+    "id": "ast-typescript-express",
+    "category": "ast",
+    "language": "typescript",
+    "filename": "routes/users.ts",
+    "content": "import { Router } from 'express';\nexport interface UserDto { id: string }\nexport async function listUsers() {}\nrouter.get('/api/users', listUsers);\n",
+    "expect_symbols": ["UserDto", "listUsers"],
+    "expect_imports": ["express"],
+    "expect_endpoints": ["GET /api/users"]
+  },
+  {
+    "id": "ast-go-gin",
+    "category": "ast",
+    "language": "go",
+    "filename": "handlers/orders.go",
+    "content": "package handlers\nimport (\n  \"net/http\"\n  \"github.com/gin-gonic/gin\"\n)\ntype OrderService struct{}\nfunc CreateOrder(c *gin.Context) {}\nfunc Register(r *gin.Engine) { r.POST(\"/orders\", CreateOrder) }\n",
+    "expect_symbols": ["OrderService", "CreateOrder", "Register"],
+    "expect_imports": ["github.com/gin-gonic/gin"],
+    "expect_endpoints": ["GO /orders"]
+  },
+  {
+    "id": "ast-rust-actix",
+    "category": "ast",
+    "language": "rust",
+    "filename": "src/api.rs",
+    "content": "use actix_web::get;\npub struct HealthState { pub ok: bool }\n#[get(\"/health\")]\npub async fn health() {}\n",
+    "expect_symbols": ["HealthState", "health"],
+    "expect_imports": ["actix_web::get"],
+    "expect_endpoints": ["RUST /health"]
+  },
+  {
+    "id": "ast-java-spring",
+    "category": "ast",
+    "language": "java",
+    "filename": "OrderController.java",
+    "content": "import org.springframework.web.bind.annotation.GetMapping;\npublic class OrderController {\n  @GetMapping(\"/v1/orders\")\n  public void listOrders() {}\n}\n",
+    "expect_symbols": ["OrderController", "listOrders"],
+    "expect_imports": ["org.springframework.web.bind.annotation.GetMapping"],
+    "expect_endpoints": ["GET /v1/orders"]
+  },
+  {
+    "id": "ast-php-laravel",
+    "category": "ast",
+    "language": "php",
+    "filename": "routes/api.php",
+    "content": "<?php\nuse Illuminate\\Support\\Facades\\Route;\nclass PaymentModel extends Model {}\nRoute::post('/payments', function () {});\n",
+    "expect_symbols": ["PaymentModel"],
+    "expect_imports": ["Illuminate\\Support\\Facades\\Route"],
+    "expect_endpoints": ["POST /payments"]
+  },
+  {
+    "id": "ast-csharp-aspnet",
+    "category": "ast",
+    "language": "csharp",
+    "filename": "ProductsController.cs",
+    "content": "using Microsoft.AspNetCore.Mvc;\npublic class ProductsController {\n  [HttpGet(\"api/products\")]\n  public void Index() {}\n}\n",
+    "expect_symbols": ["ProductsController"],
+    "expect_imports": ["Microsoft.AspNetCore.Mvc"],
+    "expect_endpoints": ["CS_GET api/products"]
+  },
+  {
+    "id": "ast-ruby-rails",
+    "category": "ast",
+    "language": "ruby",
+    "filename": "config/routes.rb",
+    "content": "class BillingController\n  def charge\n  end\nend\nget '/billing'\n",
+    "expect_symbols": ["BillingController", "charge"],
+    "expect_endpoints": ["RAILS /billing"]
+  },
+  {
+    "id": "ast-cpp-parser",
+    "category": "ast",
+    "language": "cpp",
+    "filename": "lexer.cpp",
+    "content": "#include <vector>\nint parseToken(int x) {\n  if (x > 0) { return x; }\n  return 0;\n}\n",
+    "expect_symbols": ["parseToken"],
+    "expect_imports": ["vector"],
+    "forbid_symbols": ["if"]
+  },
+  {
+    "id": "ast-dart-flutter",
+    "category": "ast",
+    "language": "dart",
+    "filename": "lib/bloc.dart",
+    "content": "import 'package:flutter/material.dart';\nclass CheckoutBloc {}\n",
+    "expect_symbols": ["CheckoutBloc"],
+    "expect_imports": ["package:flutter/material.dart"]
+  },
+  {
+    "id": "sast-go-vulns",
+    "category": "sast",
+    "language": "go",
+    "filename": "repo.go",
+    "content": "package repo\nfunc Run(id string) { _ = fmt.Sprintf(\"SELECT * FROM orders WHERE id=%s\", id); exec.Command(\"sh\", \"-c\", id) }\n",
+    "expect_in_output": ["CRITICAL", "Go SQL String Formatting", "Go Shell Command Injection"]
+  },
+  {
+    "id": "sast-go-clean",
+    "category": "sast",
+    "language": "go",
+    "filename": "clean.go",
+    "content": "package clean\nfunc Sum(a int, b int) int { return a + b }\n",
+    "expect_in_output": ["NO ISSUES DETECTED"]
+  },
+  {
+    "id": "sast-ts-xss",
+    "category": "sast",
+    "language": "typescript",
+    "filename": "widget.ts",
+    "content": "export function render(el: HTMLElement, html: string) { el.innerHTML = html; }\n",
+    "expect_in_output": ["widget.ts"]
+  },
+  {
+    "id": "sast-ts-clean",
+    "category": "sast",
+    "language": "typescript",
+    "filename": "math.ts",
+    "content": "export const add = (a: number, b: number): number => a + b;\n",
+    "expect_in_output": ["NO ISSUES DETECTED"]
+  },
+  {
+    "id": "sast-php-eval-rce",
+    "category": "sast",
+    "language": "php",
+    "filename": "upload.php",
+    "content": "<?php\neval($_GET['cmd']);\n",
+    "expect_in_output": ["CRITICAL"]
+  },
+  {
+    "id": "sast-cpp-strcpy",
+    "category": "sast",
+    "language": "cpp",
+    "filename": "net.cpp",
+    "content": "void cp(char *a, char *b) { strcpy(a, b); }\n",
+    "expect_in_output": ["HIGH", "C/C++ Unsafe Buffer Function"]
+  },
+  {
+    "id": "sast-kotlin-webview",
+    "category": "sast",
+    "language": "kotlin",
+    "filename": "WebActivity.kt",
+    "content": "webView.settings.setJavaScriptEnabled(true)\n",
+    "expect_in_output": ["WebView"]
+  },
+  {
+    "id": "sast-terraform-cidr",
+    "category": "sast",
+    "language": "terraform",
+    "filename": "sg.tf",
+    "content": "resource \"aws_security_group\" \"bad\" {\n  cidr_blocks = [\"0.0.0.0/0\"]\n}\n",
+    "expect_in_output": ["HIGH", "Terraform Open Network Exposure"]
+  },
+  {
+    "id": "route-python-progressive-max3",
+    "category": "route",
+    "language": "python",
+    "files": {"pyproject.toml": "[project]\ndependencies=[\"fastapi\"]\n"},
+    "task": "implement FastAPI payment webhook with idempotency key and PostgreSQL index",
+    "expect_any_skill": ["fastapi-backend", "postgres-dba-guru"],
+    "max_skills": 3,
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-go-progressive-max3",
+    "category": "route",
+    "language": "go",
+    "files": {"go.mod": "module example.com/ledger\n"},
+    "task": "architect Go microservice with Postgres transactional outbox",
+    "expect_any_skill": ["clean-architecture-polyglot", "microservices-event-driven", "postgres-dba-guru", "architecture-rfc-and-scaling"],
+    "max_skills": 3,
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-rust-progressive-max3",
+    "category": "route",
+    "language": "rust",
+    "files": {"Cargo.toml": "[package]\nname=\"proxy\"\n"},
+    "task": "debug concurrency deadlock and optimize architecture in Rust service",
+    "expect_any_skill": ["hypothesis-root-cause-debugging", "clean-architecture-polyglot", "architecture-rfc-and-scaling"],
+    "max_skills": 3,
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-ts-nextjs-progressive-max3",
+    "category": "route",
+    "language": "typescript",
+    "files": {"package.json": "{\"dependencies\":{\"next\":\"15.0.0\",\"react\":\"19.0.0\"}}"},
+    "task": "fix responsive Next.js React table overflow and Playwright E2E test",
+    "expect_any_skill": ["react-nextjs-expert", "responsive-web-designer", "playwright-universal-e2e"],
+    "max_skills": 3,
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-php-laravel-progressive-max3",
+    "category": "route",
+    "language": "php",
+    "files": {"artisan": "", "composer.json": "{\"require\":{\"laravel/framework\":\"^11.0\"}}"},
+    "task": "audit Laravel checkout query security and SQL injection risks",
+    "expect_any_skill": ["laravel-senior-architect", "owasp-security-auditor"],
+    "max_skills": 3,
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-cpp-progressive-max3",
+    "category": "route",
+    "language": "cpp",
+    "files": {"CMakeLists.txt": "project(codec)\n", "codec.cpp": "int f() { return 1; }\n"},
+    "task": "security audit buffer handling and add unit tests in C++ parser",
+    "expect_any_skill": ["owasp-security-auditor", "test-driven-implementation"],
+    "max_skills": 3,
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-odoo-platform-only",
+    "category": "route",
+    "language": "odoo",
+    "files": {"__manifest__.py": "{'name':'Fleet'}\n"},
+    "task": "audit Odoo 19 XML views and pre-upgrade security",
+    "expect_any_skill": ["odoo19-senior-dev", "odoo-guidelines", "odoo-security"],
+    "max_skills": 3
+  }
+]

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "domain-mobile",
+  "name": "Mobile Engineering Pack",
+  "category": "domain",
+  "version": "1.0.0",
+  "description": "Android Kotlin/Compose and Flutter mobile engineering, offline storage, and MASVS hardening.",
+  "detect": {
+    "files": ["AndroidManifest.xml", "pubspec.yaml", "app/build.gradle.kts", "app/build.gradle"],
+    "extensions": [".kt", ".dart"],
+    "markers": ["androidx.compose", "flutter", "com.android.application"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [],
+    "typecheck": [],
+    "test": [],
+    "audit_deps": []
+  },
+  "skills": ["android-kotlin-compose", "android-compose-architect", "android-security-hardening", "android-super-senior"],
+  "mcp_tools": ["super_sec_audit", "super_verify"],
+  "databases": [],
+  "priority": 27
+}

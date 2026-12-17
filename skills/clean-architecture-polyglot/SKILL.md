@@ -1,6 +1,6 @@
 ---
 name: clean-architecture-polyglot
-description: Principal standards for Domain-Driven Design (DDD), Hexagonal Architecture, and Clean Architecture across Python, Android Kotlin, PHP (Laravel/CI), and TypeScript.
+description: Principal standards for Domain-Driven Design (DDD), Hexagonal Architecture, and Clean Architecture across Python, Android Kotlin, PHP (Laravel/CI), and TypeScript. Use when structuring DDD, hexagonal, or clean module boundaries.
 ---
 
 # Clean Architecture & Domain-Driven Design (DDD) Polyglot Standards

@@ -4,6 +4,7 @@ description: >
   Think-before-code architecture and micro-spec decomposition skill that lets
   high, medium, and low models execute complex engineering tasks without
   guessing paths, breaking invariants, or thrashing across edits.
+  Use when decomposing complex multi-file changes into a compact micro-spec.
 license: MIT
 ---
 

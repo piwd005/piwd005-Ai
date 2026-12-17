@@ -209,8 +209,11 @@ class McpAndEngineTests(unittest.TestCase):
 
             ok_host, _ = security_guard.validate_host("169.254.169.254")
             self.assertFalse(ok_host)
-            ok_lh, _ = security_guard.validate_host("localhost")
-            self.assertTrue(ok_lh)
+            ok_lh_default, _ = security_guard.validate_host("localhost")
+            self.assertFalse(ok_lh_default)
+            with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
+                ok_lh, _ = security_guard.validate_host("localhost")
+                self.assertTrue(ok_lh)
 
             # DNS-rebinding pin: once resolved, socket.getaddrinfo stays pinned to validated IP
             import socket
@@ -230,7 +233,7 @@ class McpAndEngineTests(unittest.TestCase):
                     self.assertEqual(resolved_inside[0][4][0], "93.184.216.34")
 
     def test_super_api_suite_slo_probe_blueprint_and_test_gen(self):
-        with mock.patch.object(
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}), mock.patch.object(
             security_guard,
             "safe_http_request",
             return_value=(200, {"content-type": "application/json"}, '{"status": "ok"}'),
@@ -265,7 +268,7 @@ class McpAndEngineTests(unittest.TestCase):
             self.assertIn("Unsupported file extension", super_engine.super_test_gen(raw_file))
 
     def test_super_web_capture_web_audit_and_audit_report_mocked(self):
-        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td, mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
             shot_png = os.path.join(td, "cap.png")
             out_docx = os.path.join(td, "WebQA.docx")
             shot_dir = os.path.join(td, "shots")
@@ -324,7 +327,7 @@ class McpAndEngineTests(unittest.TestCase):
         fake_cur.fetchall.return_value = [("orders", "user_id")]
         fake_conn = mock.MagicMock()
         fake_conn.cursor.return_value = fake_cur
-        with mock.patch("psycopg2.connect", return_value=fake_conn):
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}), mock.patch("psycopg2.connect", return_value=fake_conn):
             res = super_engine.super_db_check("postgresql://odoo:pw@localhost:5432/demo")
             self.assertIn("orders(user_id)", res)
             self.assertIn("locks=0", res)
@@ -332,7 +335,7 @@ class McpAndEngineTests(unittest.TestCase):
     def test_odoo_capture_page_and_audit_database_mocked(self):
         odoo_mod = _load_mod("odoo_mcp_extra", "plugins/odoo-dev/mcp_server.py")
 
-        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td, mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
             png_path = os.path.join(td, "odoo.png")
             clean_pg = _FakePage(crash=False, body_height=800)
             with mock.patch("playwright.sync_api.sync_playwright", return_value=_FakePlaywrightCM(clean_pg)):
@@ -366,7 +369,7 @@ class McpAndEngineTests(unittest.TestCase):
         ]
         fake_conn = mock.MagicMock()
         fake_conn.cursor.return_value = fake_cur
-        with mock.patch("psycopg2.connect", return_value=fake_conn):
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}), mock.patch("psycopg2.connect", return_value=fake_conn):
             db_rep = odoo_mod.odoo_audit_database("demo_db", host="localhost")
             self.assertIn("sale_order_line", db_rep)
             self.assertIn("unbalanced journal entries", db_rep)
@@ -395,13 +398,15 @@ class McpAndEngineTests(unittest.TestCase):
         thr.start()
         try:
             base_url = f"http://127.0.0.1:{port}"
-            api_res = super_engine.super_api_test(f"{base_url}/health")
-            self.assertIn("RESULT: PASSED", api_res)
-            suite_res = super_engine.super_api_suite(base_url, endpoints="GET:/health,GET:/ready")
-            self.assertIn("VERDICT: PASS", suite_res)
-            slo_res = json.loads(super_engine.super_slo_probe(f"{base_url}/health", requests_count=3, p95_budget_ms=5000))
-            self.assertEqual(slo_res["VERDICT"], "PASS")
-            self.assertEqual(slo_res["errors"], 0)
+            self.assertIn("Security Block", super_engine.super_api_test(f"{base_url}/health"))
+            with mock.patch.dict(os.environ, {"PIWD005_LOCAL_PORTS": str(port)}):
+                api_res = super_engine.super_api_test(f"{base_url}/health")
+                self.assertIn("RESULT: PASSED", api_res)
+                suite_res = super_engine.super_api_suite(base_url, endpoints="GET:/health,GET:/ready")
+                self.assertIn("VERDICT: PASS", suite_res)
+                slo_res = json.loads(super_engine.super_slo_probe(f"{base_url}/health", requests_count=3, p95_budget_ms=5000))
+                self.assertEqual(slo_res["VERDICT"], "PASS")
+                self.assertEqual(slo_res["errors"], 0)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -474,7 +479,7 @@ class McpAndEngineTests(unittest.TestCase):
         fake_conn = mock.MagicMock()
         fake_conn.cursor.return_value = fake_cur
         with mock.patch("psycopg2.connect", return_value=fake_conn) as m_ok, mock.patch.dict(
-            os.environ, {"PIWD005_DB_DSN": "postgresql://odoo:pw@localhost:5432/demo"}
+            os.environ, {"PIWD005_DB_DSN": "postgresql://odoo:pw@localhost:5432/demo", "PIWD005_ALLOW_LOCAL": "1"}
         ):
             ok_out = super_mcp.super_db_check()
             self.assertIn("locks=0", ok_out)
@@ -524,7 +529,9 @@ class McpAndEngineTests(unittest.TestCase):
         # IPv4-mapped IPv6 private/metadata checks
         self.assertFalse(security_guard.validate_url("http://[::ffff:10.0.0.1]/")[0])
         self.assertFalse(security_guard.validate_url("http://[::ffff:169.254.169.254]/")[0])
-        self.assertTrue(security_guard.validate_url("http://[::ffff:127.0.0.1]/")[0])
+        self.assertFalse(security_guard.validate_url("http://[::ffff:127.0.0.1]/")[0])
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
+            self.assertTrue(security_guard.validate_url("http://[::ffff:127.0.0.1]/")[0])
 
         # Symlink outside workspace & MCP roots
         with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
@@ -582,12 +589,19 @@ class McpAndEngineTests(unittest.TestCase):
                 self.assertNotIn("xoxb-1234567890-abcdef123456", found["results"][0]["content"])
                 self.assertIn("[REDACTED_SLACK_TOKEN]", found["results"][0]["content"])
 
-                mem_mod.memory_save("Prefer concise diffs", "Use minimal working diffs", kind="preference", scope="global")
+                # Global preference save & memory delete require approval
+                self.assertIn("Safety Block", mem_mod.memory_save("Prefer concise diffs", "Use minimal working diffs", kind="preference", scope="global"))
+                with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+                    mem_mod.memory_save("Prefer concise diffs", "Use minimal working diffs", kind="preference", scope="global")
                 brief = json.loads(mem_mod.memory_project_brief(os.path.join(td, "proj_alpha")))
+                self.assertIn("UNTRUSTED_MEMORY_DATA", brief["trust_notice"])
                 self.assertEqual(len(brief["global_preferences"]), 1)
+                self.assertTrue(brief["global_preferences"][0]["untrusted_data"])
                 self.assertEqual(len(brief["project_memories"]), 1)
 
-                deleted = json.loads(mem_mod.memory_delete(saved["id"]))
+                self.assertIn("Safety Block", mem_mod.memory_delete(saved["id"]))
+                with mock.patch.dict(os.environ, {"PIWD005_APPROVE_DESTRUCTIVE": "1"}):
+                    deleted = json.loads(mem_mod.memory_delete(saved["id"]))
                 self.assertEqual(deleted["status"], "deleted")
 
     def test_golden_evals_and_attribution(self):

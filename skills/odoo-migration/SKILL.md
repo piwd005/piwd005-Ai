@@ -1,12 +1,8 @@
 ---
 name: odoo-migration
 description: >-
-  Migrate Odoo addons across major versions (Odoo 16, 17, 18, 19, and 20).
-  Identifies deprecated syntax, converts legacy XML attributes (tree to list,
-  attrs to invisible/readonly), rewrites deprecated Python methods (name_get to
-  _compute_display_name), updates OWL components, and resolves schema and API
-  breaking changes. Use when upgrading, porting, or auditing code across Odoo
-  versions.
+  Odoo version upgrades (16-20) and OpenUpgrade pre/post-migrate.py data migration scripts.
+  Use when upgrading addons, converting tree/attrs/name_get, or writing schema/data migration scripts.
 ---
 
 # Odoo Version Migration & Compatibility Guide
@@ -111,3 +107,35 @@ for partner, amount_sum, count in result:
 4. **Security**:
    - Verify `ir.model.access.csv` includes all models defined in the addon.
    - Guard `sudo()` operations with whitelist filtering.
+
+---
+
+### 5. Pre/Post Data Migration Scripts (`migrations/<version>/`)
+
+Standard layout: `my_addon/migrations/19.0.1.0.0/{pre-migrate.py,post-migrate.py}`.
+
+```python
+# pre-migrate.py (runs BEFORE module models and views load)
+from odoo.tools.sql import rename_column, column_exists, table_exists
+
+def migrate(cr, version):
+    if not version:
+        return
+    if column_exists(cr, "sale_order", "legacy_code") and not column_exists(cr, "sale_order", "reference_code"):
+        rename_column(cr, "sale_order", "legacy_code", "reference_code")
+    if table_exists(cr, "old_table_name"):
+        cr.execute("CREATE TABLE IF NOT EXISTS temp_data_backup AS SELECT id, name, value FROM old_table_name")
+```
+
+```python
+# post-migrate.py (runs AFTER new schema and XML data load)
+def migrate(cr, version):
+    if not version:
+        return
+    cr.execute("UPDATE custom_record SET priority = '1' WHERE priority IS NULL")
+    cr.execute(
+        "UPDATE ir_model_data SET name = 'view_custom_record_list' WHERE module = 'my_addon' AND name = 'view_custom_record_tree'"
+    )
+```
+
+Always test migrations on a sanitized DB dump and compare row counts before/after upgrade.

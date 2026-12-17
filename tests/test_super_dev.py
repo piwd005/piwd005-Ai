@@ -27,10 +27,11 @@ class SuperDevEngineTests(unittest.TestCase):
     def test_super_doctor_runs_and_reports_status(self):
         """Test that super_doctor() executes cleanly and outputs structured diagnostic sections."""
         report = super_engine.super_doctor()
-        self.assertIn("UNIVERSAL SUPER-AI DEVELOPER HEALTH CHECK", report)
+        self.assertIn("PIWD005-AI TOOLKIT HEALTH CHECK", report)
         self.assertIn("Python Runtime:", report)
+        self.assertIn("Pluggable Packs:", report)
         self.assertIn("AI Engineering Skills:", report)
-        self.assertIn("UNIVERSAL STATUS:", report)
+        self.assertIn("TOOLKIT STATUS:", report)
 
     def test_super_sec_audit_detects_eval_and_sqli(self):
         """Test that super_sec_audit() catches dangerous eval() and f-string SQL injection."""
@@ -78,9 +79,12 @@ def safe_func(cursor, user_id):
         self.assertIn("Idempotency Keys", bp)
 
     def test_super_api_test_handles_connection_error_gracefully(self):
-        """Test that super_api_test() returns graceful error message on unreachable endpoint."""
-        result = super_engine.super_api_test("http://127.0.0.1:59999/unreachable-test")
-        self.assertIn("API Request Failed", result)
+        """Test that super_api_test() blocks localhost by default and handles connection errors when opted in."""
+        from unittest import mock
+        self.assertIn("Security Block", super_engine.super_api_test("http://127.0.0.1:59999/unreachable-test"))
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
+            result = super_engine.super_api_test("http://127.0.0.1:59999/unreachable-test")
+            self.assertIn("API Request Failed", result)
 
     def test_super_sec_audit_detects_php_vulnerabilities(self):
         """Test that super_sec_audit() detects CodeIgniter and Laravel SQL injection and unescaped Blade."""
@@ -155,7 +159,10 @@ class TestOrder(models.Model):
 
         out_test = temp_model.replace(".py", "_test.py")
         try:
-            result = mcp_server.odoo_generate_tests(temp_model, out_test)
+            from unittest import mock
+            self.assertIn("Safety Block", mcp_server.odoo_generate_tests(temp_model, out_test))
+            with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+                result = mcp_server.odoo_generate_tests(temp_model, out_test)
             self.assertIn("✓ Production-grade test suite generated successfully", result)
             self.assertTrue(os.path.exists(out_test))
             with open(out_test, "r") as tf:
@@ -293,11 +300,13 @@ class TestOrder(models.Model):
         plugin_agents = os.path.join(repo_root, "plugins", "odoo-dev", "rules", "AGENTS.md")
         root_gemini = os.path.join(repo_root, "GEMINI.md")
         deep_laws = os.path.join(repo_root, "docs", "PRINCIPAL_ENGINEERING_LAWS.md")
-        with open(root_agents, "r", encoding="utf-8") as f1, open(plugin_agents, "r", encoding="utf-8") as f2:
+        self.assertFalse(os.path.exists(plugin_agents), "Duplicate plugins/odoo-dev/rules/AGENTS.md should not be tracked in git")
+        with open(root_agents, "r", encoding="utf-8") as f1:
             agents_txt = f1.read()
-            self.assertEqual(agents_txt, f2.read(), "plugins/odoo-dev/rules/AGENTS.md drifted from AGENTS.md")
         with open(root_gemini, "r", encoding="utf-8") as fg:
             gemini_txt = fg.read()
+        self.assertNotIn("Auto-sync (`commit` + `push`", agents_txt)
+        self.assertNotIn("Auto-sync (`commit` + `push`", gemini_txt)
         self.assertLessEqual(len(agents_txt.encode("utf-8")), 22000, "AGENTS.md exceeded 22KB portability/truncation budget")
         self.assertLessEqual(len(gemini_txt.encode("utf-8")), 22000, "GEMINI.md exceeded 22KB portability/truncation budget")
         self.assertTrue(os.path.isfile(deep_laws), "Missing docs/PRINCIPAL_ENGINEERING_LAWS.md")
@@ -420,7 +429,10 @@ class TestOrder(models.Model):
         self.assertFalse(security_guard.validate_url("http://10.0.0.5:8069")[0])
         self.assertFalse(security_guard.validate_url("http://example.com", for_credentials=True)[0])
         self.assertFalse(security_guard.validate_url("https://evil.example.com", for_credentials=True)[0])
-        self.assertTrue(security_guard.validate_url("http://localhost:8069", for_credentials=True)[0])
+        self.assertFalse(security_guard.validate_url("http://localhost:8069", for_credentials=True)[0])
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
+            self.assertTrue(security_guard.validate_url("http://localhost:8069", for_credentials=True)[0])
         self.assertFalse(security_guard.validate_url("https://example.com/" + ("a" * 2100))[0])
 
         # Secret redaction
@@ -438,7 +450,8 @@ class TestOrder(models.Model):
             self.assertIn("yaml.load()", sast)
 
         # Mutating HTTP blocked by default & SSRF blocked in API tools
-        self.assertIn("Safety Block", super_engine.super_api_test("http://localhost:8069", method="POST"))
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
+            self.assertIn("Safety Block", super_engine.super_api_test("http://localhost:8069", method="POST"))
         self.assertIn("Security Block", super_engine.super_api_test("http://169.254.169.254/latest/"))
         self.assertIn("Security Block", super_engine.super_slo_probe("http://169.254.169.254/latest/"))
 
@@ -459,7 +472,9 @@ class TestOrder(models.Model):
         odoo_srv_spec.loader.exec_module(odoo_srv_mod)
         self.assertIn("Security Block", odoo_srv_mod.odoo_read_file("/etc/passwd"))
         self.assertIn("Security Block", odoo_srv_mod.odoo_pylint("/etc"))
-        self.assertIn("Security Block", odoo_srv_mod.odoo_scaffold_module("bad_mod", TEST_WORK_ROOT, model_name="foo; import os"))
+        self.assertIn("Safety Block", odoo_srv_mod.odoo_scaffold_module("bad_mod", TEST_WORK_ROOT, model_name="foo; import os"))
+        with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+            self.assertIn("Security Block", odoo_srv_mod.odoo_scaffold_module("bad_mod", TEST_WORK_ROOT, model_name="foo; import os"))
         self.assertIn("Security Block", odoo_srv_mod.odoo_capture_page("https://evil.example.com"))
         self.assertIn("Security Block", odoo_srv_mod.odoo_audit_database("prod", host="169.254.169.254"))
 
@@ -473,15 +488,18 @@ class TestOrder(models.Model):
             readme_p = os.path.join(mod_dir, "README.md")
             with open(readme_p, "w") as rf:
                 rf.write("CUSTOM USER README\n")
-            doc_out = odoo_srv_mod.odoo_docgen(mod_dir)
-            self.assertIn("DOCGEN_README.md", doc_out)
-            with open(readme_p, "r") as rf:
-                self.assertEqual(rf.read(), "CUSTOM USER README\n")
             self.assertIn("Safety Block", odoo_srv_mod.odoo_docgen(mod_dir))
+            with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+                doc_out = odoo_srv_mod.odoo_docgen(mod_dir)
+                self.assertIn("DOCGEN_README.md", doc_out)
+                with open(readme_p, "r") as rf:
+                    self.assertEqual(rf.read(), "CUSTOM USER README\n")
+                self.assertIn("Safety Block", odoo_srv_mod.odoo_docgen(mod_dir))
 
     def test_sensitive_blocklist_redaction_and_redirects(self):
         """Verify every sensitive file/dir blocklist entry, multi-format secret redaction, and redirect header stripping."""
         import urllib.request
+        from unittest import mock
         import security_guard
 
         with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
@@ -520,7 +538,8 @@ class TestOrder(models.Model):
             "http://localhost:8069/start",
             headers={"Authorization": "Bearer secret-tok", "Cookie": "sid=abc"},
         )
-        redir_req = handler.redirect_request(orig_req, None, 302, "Found", {}, "http://127.0.0.1:8070/next")
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}):
+            redir_req = handler.redirect_request(orig_req, None, 302, "Found", {}, "http://127.0.0.1:8070/next")
         self.assertIsNotNone(redir_req)
         self.assertNotIn("Authorization", redir_req.headers)
         self.assertNotIn("Cookie", redir_req.headers)
@@ -537,7 +556,8 @@ class TestOrder(models.Model):
 
         with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
             # 1. Scaffold + manifest + xml + compat + file/folder audit + pre-upgrade
-            scaf_out = odoo_mod.odoo_scaffold_module("demo_fleet", td, odoo_version="19.0", model_name="demo.fleet")
+            with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+                scaf_out = odoo_mod.odoo_scaffold_module("demo_fleet", td, odoo_version="19.0", model_name="demo.fleet")
             self.assertIn("scaffolded successfully", scaf_out)
             mod_dir = os.path.join(td, "demo_fleet")
             self.assertIn("✓ All required manifest keys present", odoo_mod.odoo_validate_manifest(os.path.join(mod_dir, "__manifest__.py")))
@@ -580,7 +600,7 @@ class TestOrder(models.Model):
             "name": {"type": "char", "string": "Name", "required": True, "readonly": False}
         }
         with mock.patch("odoorpc.ODOO", return_value=fake_odoo), mock.patch.dict(
-            os.environ, {"ODOO_UAT_USER": "u", "ODOO_UAT_PASSWORD": "p"}
+            os.environ, {"ODOO_UAT_USER": "u", "ODOO_UAT_PASSWORD": "p", "PIWD005_ALLOW_LOCAL": "1"}
         ):
             ping_res = json.loads(odoo_mod.odoo_rpc_ping("localhost", 8069, "jsonrpc"))
             self.assertEqual(ping_res["status"], "connected")

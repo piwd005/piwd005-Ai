@@ -9,30 +9,22 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Dict, List
+from urllib.parse import quote
 
-from . import intelligence, memory, sast, security
+from . import adapters, ast_intel, audit_log, intelligence, memory, packs, sast, security
 
 
 def _find_tool(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    for bindir in (
-        os.path.dirname(sys.executable),
-        os.path.expanduser("~/.local/share/piwd005-ai/venv/bin"),
-    ):
-        cand = os.path.join(bindir, name)
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
-    return None
+    return adapters._find_tool(name)
 
 
 def super_doctor() -> str:
-    """Run an automated polyglot self-diagnostic check across core tools, scanners, runtimes, and AI directives."""
+    """Run an automated polyglot self-diagnostic check across core tools, packs, AST/LSP, scanners, runtimes, and directives."""
     report = [
         "==================================================",
-        "🚀 UNIVERSAL SUPER-AI DEVELOPER HEALTH CHECK",
+        "PIWD005-AI TOOLKIT HEALTH CHECK",
         "==================================================",
     ]
     core_ok = True
@@ -51,13 +43,41 @@ def super_doctor() -> str:
         core_ok = False
         report.append("❌ Version Control: git not found in PATH.")
 
-    for tool_lbl, bin_name in (("Ruff Python Linter", "ruff"), ("Semgrep SAST", "semgrep"), ("Gitleaks Secret Scanner", "gitleaks")):
+    pack_status = packs.validate_all_packs()
+    if pack_status.get("ok"):
+        report.append(f"✓ Pluggable Packs: {pack_status['packs_checked']} pack manifests validated.")
+    else:
+        report.append(f"⚠ Pluggable Packs: {', '.join(pack_status.get('errors', ['not found'])[:4])}")
+
+    ts_info = ast_intel.has_treesitter()
+    if ts_info.get("available"):
+        report.append(f"✓ Multi-Language AST: tree-sitter enabled (provider={ts_info.get('provider') or 'manual'})")
+    else:
+        missing_optional.append("tree-sitter")
+        report.append("ℹ Multi-Language AST: Using stdlib Python AST + structural parser (optional: pip install piwd005-ai[treesitter])")
+
+    for tool_lbl, bin_name in (
+        ("Ruff Python Linter", "ruff"),
+        ("Semgrep SAST", "semgrep"),
+        ("Gitleaks Secret Scanner", "gitleaks"),
+        ("Bandit Python SAST", "bandit"),
+        ("pip-audit Dep Scanner", "pip-audit"),
+        ("govulncheck Go Scanner", "govulncheck"),
+        ("cargo-audit Rust Scanner", "cargo-audit"),
+    ):
         found_t = _find_tool(bin_name)
         if found_t:
             report.append(f"✓ {tool_lbl}: {found_t}")
         else:
             missing_optional.append(bin_name)
             report.append(f"ℹ {tool_lbl}: Not installed (optional deep scanner)")
+
+    lsp_avail = [s for s in ast_intel.probe_language_servers() if s.get("available")]
+    if lsp_avail:
+        summary = ", ".join(f"{s['language']}:{s['server']}" for s in lsp_avail[:5])
+        report.append(f"✓ LSP Bridge Candidates: {summary}")
+    else:
+        report.append("ℹ LSP Bridge Candidates: No external language servers detected on PATH")
 
     node_bin = shutil.which("node")
     if node_bin:
@@ -149,130 +169,78 @@ def super_doctor() -> str:
     agents_path = os.path.expanduser("~/.gemini/config/AGENTS.md")
     local_agents = os.path.join(repo_root, "AGENTS.md")
     if os.path.exists(agents_path):
-        report.append("✓ Core Directives: Global AGENTS.md verified (Universal Laws active).")
+        report.append("✓ Core Directives: Global AGENTS.md verified.")
     elif os.path.exists(local_agents):
-        report.append("✓ Core Directives: Repository AGENTS.md verified (Universal Laws active).")
+        report.append("✓ Core Directives: Repository AGENTS.md verified.")
     else:
         core_ok = False
         report.append("❌ Core Directives: AGENTS.md missing.")
 
     report.append("==================================================")
     if not core_ok:
-        report.append("⛔ UNIVERSAL STATUS: ACTION REQUIRED (Core checks failed)")
+        report.append("⛔ TOOLKIT STATUS: ACTION REQUIRED (Core checks failed)")
     elif missing_optional:
-        report.append(f"✅ UNIVERSAL STATUS: CORE READY (Optional tools missing: {', '.join(missing_optional[:8])})")
+        report.append(f"✅ TOOLKIT STATUS: CORE READY (Optional tools missing: {', '.join(missing_optional[:8])})")
     else:
-        report.append("🎉 UNIVERSAL STATUS: 100% HEALTHY & FULL-STACK READY")
+        report.append("🎉 TOOLKIT STATUS: 100% HEALTHY & MULTI-LANGUAGE READY")
     report.append("==================================================")
     return "\n".join(report)
 
 
 def _detect_test_commands(root: str) -> tuple[List[List[str]], List[str]]:
-    """Detect native test & project-local verification commands and any missing runtimes."""
-    cmds: List[List[str]] = []
-    missing_runners: List[str] = []
-
-    if os.path.isfile(os.path.join(root, "tsconfig.json")):
-        if shutil.which("npx"):
-            cmds.append(["npx", "--no-install", "tsc", "--noEmit"])
-        else:
-            missing_runners.append("npx (for TypeScript tsc --noEmit)")
-
-    pkg_file = os.path.join(root, "package.json")
-    if os.path.isfile(pkg_file):
-        try:
-            pkg = json.loads(open(pkg_file, "r", encoding="utf-8", errors="ignore").read())
-            test_script = str((pkg.get("scripts") or {}).get("test") or "").strip()
-            if test_script and "no test specified" not in test_script.lower():
-                if shutil.which("npm"):
-                    cmds.append(["npm", "test"])
-                else:
-                    missing_runners.append("npm (for package.json test script)")
-        except Exception:
-            pass
-
-    if os.path.isdir(os.path.join(root, "tests")) or any(
-        fn.startswith("test_") and fn.endswith(".py") for fn in os.listdir(root)
-    ):
-        pytest_bin = _find_tool("pytest")
-        if pytest_bin:
-            cmds.append([pytest_bin, "-q"])
-        elif os.path.isdir(os.path.join(root, "tests")):
-            cmds.append([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"])
-
-    if os.path.isfile(os.path.join(root, "artisan")):
-        if shutil.which("php"):
-            cmds.append(["php", "artisan", "test"])
-        else:
-            missing_runners.append("php (for artisan test)")
-    elif os.path.isfile(os.path.join(root, "vendor", "bin", "phpunit")):
-        if shutil.which("php"):
-            cmds.append(["php", os.path.join("vendor", "bin", "phpunit")])
-        else:
-            missing_runners.append("php (for vendor/bin/phpunit)")
-
-    if os.path.isfile(os.path.join(root, "vendor", "bin", "phpstan")):
-        if shutil.which("php"):
-            cmds.append(["php", os.path.join("vendor", "bin", "phpstan"), "analyse", "--no-progress"])
-        else:
-            missing_runners.append("php (for vendor/bin/phpstan)")
-
-    if os.path.isfile(os.path.join(root, "gradlew")):
-        cmds.append(["./gradlew", "test"])
-
-    if os.path.isfile(os.path.join(root, "go.mod")):
-        if shutil.which("go"):
-            cmds.append(["go", "test", "./..."])
-        else:
-            missing_runners.append("go (for go test ./...)")
-
-    if os.path.isfile(os.path.join(root, "Cargo.toml")):
-        if shutil.which("cargo"):
-            cmds.append(["cargo", "test"])
-        else:
-            missing_runners.append("cargo (for cargo test)")
-
-    if os.path.isfile(os.path.join(root, "pom.xml")):
-        if shutil.which("mvn"):
-            cmds.append(["mvn", "test", "-q"])
-        else:
-            missing_runners.append("mvn (for mvn test)")
-
-    if os.path.isfile(os.path.join(root, "pubspec.yaml")):
-        if shutil.which("flutter"):
-            cmds.append(["flutter", "test"])
-        elif shutil.which("dart"):
-            cmds.append(["dart", "test"])
-        else:
-            missing_runners.append("flutter/dart (for flutter/dart test)")
-
-    if any(fn.endswith((".csproj", ".sln")) for fn in os.listdir(root)):
-        if shutil.which("dotnet"):
-            cmds.append(["dotnet", "test"])
-        else:
-            missing_runners.append("dotnet (for dotnet test)")
-
-    if os.path.isfile(os.path.join(root, "Gemfile")) and os.path.isdir(os.path.join(root, "spec")):
-        if shutil.which("bundle"):
-            cmds.append(["bundle", "exec", "rspec"])
-        else:
-            missing_runners.append("bundle (for rspec)")
-
-    return cmds, missing_runners
+    """Detect native test & verification commands via registered LanguageAdapter modules."""
+    return adapters.detect_test_commands(root)
 
 
-def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
-    """Run static SAST/AST + trusted system linters + stack-native test execution."""
+_LOCAL_SEMGREP_RULES = Path(__file__).resolve().with_name("semgrep_rules.yml")
+
+
+def _build_bwrap_cmd(root: str, cmd: List[str]) -> List[str]:
+    """Build a read-only system + venv bwrap command so ~/.local venvs work inside the sandbox."""
+    bwrap_args = ["bwrap"]
+    ro_candidates = [
+        "/usr",
+        "/bin",
+        "/lib",
+        "/lib64",
+        "/etc/alternatives",
+        sys.prefix,
+        os.path.expanduser("~/.local/share/piwd005-ai/venv"),
+    ]
+    seen: set[str] = set()
+    for p in ro_candidates:
+        rp = os.path.realpath(p) if os.path.exists(p) else ""
+        for bind_p in (p, rp):
+            if bind_p and os.path.exists(bind_p) and bind_p not in seen:
+                bwrap_args.extend(["--ro-bind", bind_p, bind_p])
+                seen.add(bind_p)
+    bwrap_args.extend(["--bind", root, root, "--unshare-net", "--die-with-parent", "--chdir", root])
+    return bwrap_args + cmd
+
+
+def super_verify(
+    target_path: str = ".",
+    run_tests: bool = False,
+    approve_tests: bool = False,
+    audit_deps: bool = False,
+) -> str:
+    """Run static SAST/AST + trusted system linters + optional native dep audit + gated test execution."""
     ok_t, target_or_err = security.validate_dir_or_file(target_path)
     if not ok_t:
         return target_or_err
+    if run_tests:
+        blk = audit_log.require_approval("super_verify --run-tests", approval_env="PIWD005_ALLOW_TEST_EXEC", explicit=approve_tests)
+        if blk:
+            return blk
     root = target_or_err
     info = intelligence.discover_project(root)
+    active_packs = info.get("active_packs", [])
     lines = [
         "==================================================",
-        f"🛡 UNIVERSAL POLYGLOT VERIFICATION: {os.path.basename(root)}",
+        f"🛡 PIWD005-AI POLYGLOT VERIFICATION: {os.path.basename(root)}",
         "==================================================",
         f"Detected Stacks: {', '.join(info['stacks'])}",
+        f"Active Packs: {', '.join(active_packs) if active_packs else 'core-only'}",
     ]
     failed = False
     safe_env = security.sanitized_subprocess_env({"CI": "1", "GIT_TERMINAL_PROMPT": "0"})
@@ -304,9 +272,12 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     if php_checked and shutil.which("php"):
         php_errs = []
         for pf in php_checked:
-            r = subprocess.run(["php", "-l", pf], capture_output=True, text=True, env=safe_env, timeout=10)
-            if r.returncode != 0:
-                php_errs.append(r.stderr.strip() or r.stdout.strip())
+            try:
+                r = subprocess.run(["php", "-l", pf], capture_output=True, text=True, env=safe_env, timeout=10)
+                if r.returncode != 0:
+                    php_errs.append(r.stderr.strip() or r.stdout.strip())
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                php_errs.append(f"{os.path.basename(pf)}: {exc}")
         if php_errs:
             failed = True
             lines.append(f"\n[2] PHP Syntax Check: FAIL ({len(php_errs)} errors in {len(php_checked)}/{len(php_files)} files)\n - " + "\n - ".join(php_errs[:5]))
@@ -331,29 +302,75 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     if py_files:
         ruff_bin = _find_tool("ruff")
         if ruff_bin:
-            rf = subprocess.run([ruff_bin, "check", "--select", "E9,F", root], capture_output=True, text=True, env=safe_env, timeout=30)
-            if rf.returncode != 0:
+            try:
+                rf = subprocess.run([ruff_bin, "check", "--select", "E9,F", root], capture_output=True, text=True, env=safe_env, timeout=30)
+                if rf.returncode != 0:
+                    failed = True
+                    linter_notes.append("ruff: FAIL -> " + " | ".join(rf.stdout.strip().splitlines()[:3]))
+                else:
+                    linter_notes.append("ruff: PASS")
+            except subprocess.TimeoutExpired:
                 failed = True
-                linter_notes.append("ruff: FAIL -> " + " | ".join(rf.stdout.strip().splitlines()[:3]))
-            else:
-                linter_notes.append("ruff: PASS")
+                linter_notes.append("ruff: FAIL (timed out after 30s)")
+            except OSError as exc:
+                failed = True
+                linter_notes.append(f"ruff: FAIL ({security.redact_secrets(str(exc))})")
         else:
             linter_notes.append("ruff: SKIPPED (not installed)")
-    for ext_tool, cmd_args in (
-        ("gitleaks", ["dir", "--no-banner", "--redact", root]),
-        ("semgrep", ["--config", "auto", "--quiet", "--error", root]),
-    ):
+
+    semgrep_cfg = os.environ.get("PIWD005_SEMGREP_CONFIG", "").strip()
+    if not semgrep_cfg and _LOCAL_SEMGREP_RULES.is_file():
+        semgrep_cfg = str(_LOCAL_SEMGREP_RULES)
+    ext_specs: List[tuple[str, List[str]]] = [("gitleaks", ["dir", "--no-banner", "--redact", root])]
+    if semgrep_cfg:
+        ext_specs.append(("semgrep", ["--config", semgrep_cfg, "--metrics=off", "--quiet", "--error", root]))
+    if py_files:
+        ext_specs.append(("bandit", ["-r", root, "-q", "-ll"]))
+    for ext_tool, cmd_args in ext_specs:
         ext_bin = _find_tool(ext_tool)
         if ext_bin:
-            er = subprocess.run([ext_bin, *cmd_args], capture_output=True, text=True, env=safe_env, timeout=60)
-            if er.returncode != 0:
+            try:
+                er = subprocess.run([ext_bin, *cmd_args], capture_output=True, text=True, env=safe_env, timeout=60)
+                if er.returncode != 0:
+                    failed = True
+                    linter_notes.append(f"{ext_tool}: FAIL -> " + " | ".join((er.stdout or er.stderr).strip().splitlines()[:3]))
+                else:
+                    linter_notes.append(f"{ext_tool}: PASS")
+            except subprocess.TimeoutExpired:
                 failed = True
-                linter_notes.append(f"{ext_tool}: FAIL -> " + " | ".join((er.stdout or er.stderr).strip().splitlines()[:3]))
-            else:
-                linter_notes.append(f"{ext_tool}: PASS")
+                linter_notes.append(f"{ext_tool}: FAIL (timed out after 60s)")
+            except OSError as exc:
+                failed = True
+                linter_notes.append(f"{ext_tool}: FAIL ({security.redact_secrets(str(exc))})")
     if linter_notes:
         lines.append("\n[4] Trusted System Linters & External Scanners:\n - " + "\n - ".join(linter_notes))
 
+    dep_cmds = [c for c in adapters.detect_dep_audit_commands(root) if os.path.basename(c[0]) != "bandit"]
+    if dep_cmds and audit_deps and os.path.isdir(root):
+        dep_notes: List[str] = []
+        for cmd in dep_cmds:
+            try:
+                dr = subprocess.run(cmd, cwd=root, env=safe_env, capture_output=True, text=True, timeout=45)
+                if dr.returncode == 0:
+                    dep_notes.append(f"{' '.join(cmd)}: PASS")
+                else:
+                    out_txt = (dr.stdout or dr.stderr or "").strip()
+                    low_out = out_txt.lower()
+                    if any(tok in low_out for tok in ("network", "connection", "timed out", "getaddrinfo", "enotfound")):
+                        dep_notes.append(f"{' '.join(cmd)}: SKIPPED (offline/registry unreachable)")
+                    else:
+                        failed = True
+                        dep_notes.append(f"{' '.join(cmd)}: FAIL -> {' | '.join(out_txt.splitlines()[:3])}")
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                dep_notes.append(f"{' '.join(cmd)}: SKIPPED ({security.redact_secrets(str(exc))})")
+        lines.append("\n[4b] Native Dependency Audits:\n - " + "\n - ".join(dep_notes))
+    elif dep_cmds:
+        lines.append(
+            "\n[4b] Native Dependency Audits Available (pass --deps to run): "
+            + ", ".join(" ".join(c) for c in dep_cmds)
+        )
+
+    tests_executed = False
     if run_tests and os.path.isdir(root):
         use_bwrap = os.environ.get("PIWD005_SANDBOX_TESTS") == "1" and shutil.which("bwrap") is not None
         test_cmds, missing_runners = _detect_test_commands(root)
@@ -361,13 +378,9 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
             failed = True
             lines.append("\n[5] Native Test Runners Missing (FAIL — cannot verify tests): " + ", ".join(missing_runners))
         if not test_cmds and not missing_runners:
-            lines.append("\n[5] Native Tests: No runnable test suite detected.")
+            lines.append("\n[5] Native Tests: No runnable test suite detected (static verify only — no test execution attested).")
         for cmd in test_cmds:
-            exec_cmd = (
-                ["bwrap", "--ro-bind", "/usr", "/usr", "--bind", root, root, "--unshare-net", "--die-with-parent", "--chdir", root] + cmd
-                if use_bwrap
-                else cmd
-            )
+            exec_cmd = _build_bwrap_cmd(root, cmd) if use_bwrap else cmd
             mode_lbl = "sandboxed:bwrap" if use_bwrap else "scrubbed-env"
             try:
                 tr = subprocess.run(exec_cmd, cwd=root, env=safe_env, capture_output=True, text=True, timeout=120)
@@ -375,6 +388,7 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
                 if tr.returncode != 0:
                     failed = True
                 else:
+                    tests_executed = True
                     try:
                         from . import memory as _mem
                         _mem.record_execution_attestation(" ".join(cmd), 0, project_path=root, output_excerpt=(tr.stdout or "")[-400:], tool_name="super_verify_test")
@@ -389,7 +403,14 @@ def super_verify(target_path: str = ".", run_tests: bool = False) -> str:
     if not failed:
         try:
             from . import memory as _mem
-            _mem.record_execution_attestation(f"super-dev verify {root} --run-tests={run_tests}", 0, project_path=root, output_excerpt="OVERALL VERIFY VERDICT: PASS", tool_name="super_verify")
+            attested_run_tests = bool(run_tests and tests_executed)
+            _mem.record_execution_attestation(
+                f"super-dev verify {root} --run-tests={attested_run_tests}",
+                0,
+                project_path=root,
+                output_excerpt="OVERALL VERIFY VERDICT: PASS",
+                tool_name="super_verify",
+            )
         except Exception:
             pass
     lines.append("\n" + ("⛔ OVERALL VERIFY VERDICT: FAIL" if failed else "✅ OVERALL VERIFY VERDICT: PASS"))
@@ -608,7 +629,7 @@ def super_db_check(target: str = "", dsn_env: str = "PIWD005_DB_DSN", _block_inl
         ok_db, db_msg = security.validate_read_path(eff_target)
         if not ok_db:
             return db_msg
-        conn = sqlite3.connect(f"file:{db_msg}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{quote(db_msg, safe='/')}?mode=ro", uri=True)
         try:
             tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
             missing = []

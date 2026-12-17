@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "piwd005-ai"
 version = "0.6.0"
-description = "Piwd005-Ai — Universal Personal Engineering Intelligence (provider-independent core, codebase intelligence, provenance memory, AppSec, and optional domain packs)"
+description = "Piwd005-Ai — Modular engineering toolkit for AI coding assistants (language-neutral core, pluggable language/domain/platform packs, AST intelligence, AppSec, and provenance memory)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -14,8 +14,15 @@ dependencies = [
     "mcp>=2.3.0,<3.0.0",
 ]
 
+[project.scripts]
+piwd = "piwd005_core.cli:main"
+
 [project.optional-dependencies]
 memory = []
+treesitter = [
+    "tree-sitter>=0.23.0,<1.0.0",
+    "tree-sitter-language-pack>=0.6.0,<1.0.0",
+]
 web = [
     "playwright>=1.40.0,<2.0.0",
     "Pillow>=13.0.0,<14.0.0",
@@ -61,7 +68,7 @@ Repository = "https://github.com/piwd005/piwd005-Ai"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-script-files = ["bin/odoo-dev", "bin/super-dev"]
+script-files = ["bin/piwd", "bin/odoo-dev", "bin/super-dev"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

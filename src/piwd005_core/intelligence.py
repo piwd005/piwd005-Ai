@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from piwd005_core import security
+from piwd005_core import adapters, ast_intel, packs, security
 
 _SKIP_DIRS = {".git", "node_modules", "vendor", "__pycache__", ".venv", "venv", "dist", "build", ".next", ".gradle", "target"}
 _CODE_EXTS = (".py", ".php", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".kt", ".java", ".dart", ".rb", ".cs", ".c", ".cpp", ".sql", ".tf", ".yaml", ".yml", ".xml")
@@ -159,14 +159,29 @@ def discover_project(target_path: str = ".") -> Dict[str, Any]:
         if cfg in top_entries:
             configs.append(cfg)
 
+    active_packs = packs.detect_active_packs(root)
+    adapter_cmds = adapters.detect_build_and_lint_commands(root)
+    for cmd in adapter_cmds["test"]:
+        _add(test_cmds, " ".join(cmd))
+
+    resolved_stacks = stacks or ["Generic"]
+    lsp_servers = ast_intel.probe_language_servers(resolved_stacks)
+
     return {
         "path": root,
-        "stacks": stacks or ["Generic"],
+        "stacks": resolved_stacks,
+        "active_packs": [p["id"] for p in active_packs],
+        "pack_categories": {p["id"]: p["category"] for p in active_packs},
         "databases": databases,
         "cloud_infra": cloud_infra,
         "configs": configs,
         "dependencies_preview": deps_seen[:30],
         "recommended_commands": test_cmds,
+        "build_commands": [" ".join(c) for c in adapter_cmds["build"]],
+        "lint_commands": [" ".join(c) for c in adapter_cmds["lint"]],
+        "typecheck_commands": [" ".join(c) for c in adapter_cmds["typecheck"]],
+        "dep_audit_commands": [" ".join(c) for c in adapter_cmds["audit_deps"]],
+        "lsp_servers": lsp_servers,
     }
 
 
@@ -176,91 +191,10 @@ def _cache_file_for(root: str) -> Path:
 
 
 def _analyze_file(rel: str, full: str) -> Dict[str, Any]:
-    endpoints: List[str] = []
-    models: List[str] = []
-    imports: List[str] = []
-    symbols: List[str] = []
-    k8s_or_cloud: List[str] = []
-    security_signals: List[str] = []
-
     ok, txt = security.read_bounded_text(full, max_bytes=512 * 1024)
     if not ok:
-        return {"endpoints": [], "models": [], "imports": [], "symbols": [], "cloud": [], "security": []}
-
-    if rel.endswith(".py"):
-        try:
-            tree = ast.parse(txt, filename=rel)
-            for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    args = [a.arg for a in node.args.args[:4]]
-                    symbols.append(f"{rel}:{node.lineno} def {node.name}({', '.join(args)})")
-                elif isinstance(node, ast.ClassDef):
-                    symbols.append(f"{rel}:{node.lineno} class {node.name}")
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for a in node.names:
-                        imports.append(a.name.split(".")[0])
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    imports.append(node.module.split(".")[0])
-                elif isinstance(node, ast.ClassDef):
-                    bases = [ast.unparse(b) if hasattr(ast, "unparse") else "" for b in node.bases]
-                    if any(k in b for b in bases for k in ("Model", "Base", "SQLModel")):
-                        models.append(f"{rel}:{node.name}")
-        except SyntaxError:
-            pass
-        for m in re.finditer(r"""@(?:app|router)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]""", txt):
-            endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
-        for m in re.finditer(r"""\bpath\(\s*['"]([^'"]+)['"]""", txt):
-            endpoints.append(f"DJANGO {m.group(1)} ({rel})")
-    elif rel.endswith((".ts", ".tsx", ".js", ".jsx")):
-        if rel.endswith(("route.ts", "route.js")) and "/api/" in rel.replace("\\", "/"):
-            endpoints.append(f"NEXT_API {rel}")
-        for m in re.finditer(r"""(?:app|router)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]""", txt):
-            endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
-        for m in re.finditer(r"""from\s+['"]([^'"]+)['"]""", txt):
-            imports.append(m.group(1))
-        for m in re.finditer(r"""export\s+(?:async\s+)?(?:function|class)\s+([A-Za-z0-9_]+)""", txt):
-            symbols.append(f"{rel} export {m.group(1)}")
-    elif rel.endswith(".php"):
-        for m in re.finditer(r"""Route::(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]""", txt):
-            endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
-        for m in re.finditer(r"""class\s+(\w+)\s+extends\s+Model\b""", txt):
-            models.append(f"{rel}:{m.group(1)}")
-        for m in re.finditer(r"""(?:class|function)\s+([A-Za-z0-9_]+)""", txt):
-            symbols.append(f"{rel} {m.group(1)}")
-    elif rel.endswith(".go"):
-        for m in re.finditer(r"""\.(?:GET|POST|PUT|PATCH|DELETE|HandleFunc)\(\s*["']([^"']+)["']""", txt):
-            endpoints.append(f"GO {m.group(1)} ({rel})")
-        for m in re.finditer(r"""^func\s+(?:\([^)]+\)\s+)?([A-Za-z0-9_]+)""", txt, re.M):
-            symbols.append(f"{rel} func {m.group(1)}")
-    elif rel.endswith(".rs"):
-        for m in re.finditer(r"""^\s*(?:pub\s+)?(?:async\s+)?(?:fn|struct|enum)\s+([A-Za-z0-9_]+)""", txt, re.M):
-            symbols.append(f"{rel} {m.group(1)}")
-    elif rel.endswith(".java") or rel.endswith(".kt"):
-        for m in re.finditer(r"""@(Get|Post|Put|Delete|Request)Mapping\(\s*(?:value\s*=\s*)?["']([^"']+)["']""", txt):
-            endpoints.append(f"{m.group(1).upper()} {m.group(2)} ({rel})")
-    elif rel.endswith(".sql"):
-        for m in re.finditer(r"""CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_."]+)""", txt, re.I):
-            models.append(f"{rel}:{m.group(1)}")
-    elif rel.endswith((".yaml", ".yml")) and "apiVersion:" in txt and "kind:" in txt:
-        k8s_or_cloud.append("Kubernetes")
-    elif rel.endswith(".tf"):
-        k8s_or_cloud.append("Terraform")
-        for provider in ("aws_", "google_", "azurerm_"):
-            if provider in txt:
-                k8s_or_cloud.append(provider.rstrip("_"))
-
-    if any(tok in rel.lower() for tok in ("auth", "security", "permission", "policy", "middleware", "guard")):
-        security_signals.append(rel)
-
-    return {
-        "endpoints": endpoints[:25],
-        "models": models[:25],
-        "imports": sorted(set(imports))[:30],
-        "symbols": symbols[:25],
-        "cloud": sorted(set(k8s_or_cloud)),
-        "security": security_signals,
-    }
+        return {"endpoints": [], "models": [], "imports": [], "symbols": [], "cloud": [], "security": [], "parser_mode": "skipped"}
+    return ast_intel.extract_symbols_and_graph(rel, txt)
 
 
 def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
@@ -289,6 +223,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
     security_boundaries: List[str] = []
     cloud_extra = set(disc.get("cloud_infra", []))
     entrypoints: List[str] = []
+    parser_modes: set[str] = set()
 
     if os.path.isdir(root):
         for cur, dirs, files in os.walk(root):
@@ -307,7 +242,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
                 files_indexed += 1
                 if len(entrypoints) < 60:
                     entrypoints.append(rel)
-                sig = f"v2:{st.st_mtime_ns}:{st.st_size}"
+                sig = f"v3:{st.st_mtime_ns}:{st.st_size}"
                 cached = cache.get(rel)
                 if cached and cached.get("sig") == sig:
                     meta = cached["meta"]
@@ -318,6 +253,8 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
                 endpoints.extend(meta.get("endpoints", []))
                 models.extend(meta.get("models", []))
                 symbols.extend(meta.get("symbols", []))
+                if meta.get("parser_mode"):
+                    parser_modes.add(str(meta["parser_mode"]))
                 if meta.get("imports"):
                     dep_graph[rel] = meta["imports"]
                 cloud_extra.update(meta.get("cloud", []))
@@ -334,6 +271,7 @@ def analyze_project_intelligence(target_path: str = ".") -> Dict[str, Any]:
         **disc,
         "cloud_infra": sorted(cloud_extra),
         "index_stats": {"files_indexed": files_indexed, "cache_hits": cache_hits},
+        "ast_parser_modes": sorted(parser_modes),
         "entrypoints": entrypoints,
         "api_endpoints": endpoints[:50],
         "db_models": models[:50],

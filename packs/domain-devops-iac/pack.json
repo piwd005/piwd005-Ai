@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "domain-devops-iac",
+  "name": "DevOps, Containers & IaC Pack",
+  "category": "domain",
+  "version": "1.0.0",
+  "description": "Dockerfile, Compose, Kubernetes, and Terraform security and reliability validation.",
+  "detect": {
+    "files": ["Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml"],
+    "extensions": [".tf", ".tfvars"],
+    "markers": ["apiVersion:", "terraform"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [],
+    "typecheck": [],
+    "test": [["terraform", "validate"]],
+    "audit_deps": []
+  },
+  "skills": ["devops-docker-sre", "universal-devops-sre"],
+  "mcp_tools": ["super_ops_audit", "super_sec_audit"],
+  "databases": [],
+  "priority": 28
+}

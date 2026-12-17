@@ -294,6 +294,7 @@ _PHP_VULN_PATTERNS = [
     (re.compile(r"""(?:DB::raw|whereRaw|havingRaw|orderByRaw|selectRaw)\s*\(\s*["'].*?\$[a-zA-Z_].*?["']\s*\)"""), "CRITICAL", "Laravel SQL Injection", "Raw variable interpolation in DB::raw()/whereRaw(). Use parameter bindings."),
     (re.compile(r"""\{!!\s*\$[a-zA-Z_].*?\s*!!\}"""), "HIGH", "Blade XSS Vulnerability", "Unescaped output {!! $var !!} in Blade template. Use {{ $var }} or sanitize."),
     (re.compile(r"""\bunserialize\s*\(\s*\$[a-zA-Z_]"""), "CRITICAL", "Insecure PHP Deserialization", "Unsafe unserialize() on dynamic input allows Object Injection / RCE. Use json_decode()."),
+    (re.compile(r"""\b(?:eval|shell_exec|passthru)\s*\(\s*\$[a-zA-Z_]"""), "CRITICAL", "PHP Dynamic Code/Shell Execution", "Dynamic variable passed to eval()/shell_exec()/passthru() introduces RCE."),
     (re.compile(r"""\$config\['csrf_protection'\]\s*=\s*(?:FALSE|false|0)\s*;"""), "HIGH", "CodeIgniter CSRF Disabled", "CSRF protection explicitly disabled in config.php."),
 ]
 

@@ -5,9 +5,15 @@ import os
 import statistics
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import security
+from . import memory, security
+
+RETRY_BASE_DELAY_S = 0.2
+RETRY_MAX_DELAY_S = 1.0
+_DEFAULT_MODELS_PATH = Path(__file__).resolve().with_name("models.json")
 
 
 @dataclass(frozen=True)
@@ -51,20 +57,106 @@ class ProviderTelemetry:
 class ProviderOrchestrator:
     """Provider-independent routing, cost/latency budgeting, retry/fallback planning, and live invocation."""
 
-    def __init__(self, profiles: Optional[List[ModelProfile]] = None):
-        self.profiles = list(profiles) if profiles is not None else self._load_profiles()
+    def __init__(self, profiles: Optional[List[ModelProfile]] = None, persist_telemetry: Optional[bool] = None):
+        self.catalog_warnings: List[str] = []
+        if profiles is not None:
+            self.profiles = list(profiles)
+        else:
+            self.profiles, self.catalog_warnings = self._load_profiles_with_warnings()
+        self.persist_telemetry = (
+            persist_telemetry if persist_telemetry is not None else os.environ.get("PIWD005_PERSIST_TELEMETRY", "1") != "0"
+        )
         self.telemetry: Dict[str, ProviderTelemetry] = {}
+        if self.persist_telemetry:
+            self._load_persisted_telemetry()
 
     @staticmethod
-    def _load_profiles() -> List[ModelProfile]:
+    def _check_catalog_freshness(data: Dict[str, Any], source_lbl: str) -> List[str]:
+        warnings: List[str] = []
+        raw_dt = str(data.get("catalog_updated") or "").strip()
+        if not raw_dt:
+            return warnings
+        max_age = int(data.get("max_age_days") or 180)
+        try:
+            updated_dt = date.fromisoformat(raw_dt[:10])
+            age_days = (datetime.now(timezone.utc).date() - updated_dt).days
+            if age_days > max_age:
+                warnings.append(
+                    f"Model catalog ({source_lbl}) is {age_days} days old (updated {raw_dt}, max {max_age}d); "
+                    "refresh models.json or set PIWD005_PROVIDER_CONFIG."
+                )
+        except ValueError:
+            warnings.append(f"Model catalog ({source_lbl}) has invalid catalog_updated date '{raw_dt}'.")
+        return warnings
+
+    @classmethod
+    def _load_profiles_with_warnings(cls) -> tuple[List[ModelProfile], List[str]]:
         raw_cfg = os.environ.get("PIWD005_PROVIDER_CONFIG", "").strip()
-        if raw_cfg and os.path.isfile(os.path.expanduser(raw_cfg)):
-            try:
-                data = json.loads(open(os.path.expanduser(raw_cfg), "r", encoding="utf-8").read())
-                return [ModelProfile(**item) for item in data.get("models", [])] or list(DEFAULT_PROFILES)
-            except Exception:
-                pass
-        return list(DEFAULT_PROFILES)
+        candidates: List[tuple[Path, str]] = []
+        if raw_cfg:
+            candidates.append((Path(os.path.expanduser(raw_cfg)), raw_cfg))
+        candidates.append((_DEFAULT_MODELS_PATH, "models.json"))
+        for cfg_path, lbl in candidates:
+            if cfg_path.is_file():
+                try:
+                    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                    models = [ModelProfile(**item) for item in data.get("models", [])]
+                    if models:
+                        return models, cls._check_catalog_freshness(data, lbl)
+                except Exception:
+                    continue
+        return list(DEFAULT_PROFILES), []
+
+    @classmethod
+    def _load_profiles(cls) -> List[ModelProfile]:
+        profiles, _ = cls._load_profiles_with_warnings()
+        return profiles
+
+    def _load_persisted_telemetry(self) -> None:
+        try:
+            with memory.open_db() as (conn, _):
+                rows = conn.execute(
+                    "SELECT model_key, calls, failures, total_cost_usd, savings_vs_reasoning_usd, latencies_json FROM provider_telemetry"
+                ).fetchall()
+            for r in rows:
+                try:
+                    lats = [float(x) for x in json.loads(r["latencies_json"] or "[]")][-200:]
+                except Exception:
+                    lats = []
+                self.telemetry[str(r["model_key"])] = ProviderTelemetry(
+                    calls=int(r["calls"] or 0),
+                    failures=int(r["failures"] or 0),
+                    total_cost_usd=float(r["total_cost_usd"] or 0.0),
+                    savings_vs_reasoning_usd=float(r["savings_vs_reasoning_usd"] or 0.0),
+                    latencies_ms=lats,
+                )
+        except Exception:
+            pass
+
+    def _save_telemetry_row(self, key: str, stat: ProviderTelemetry) -> None:
+        if not self.persist_telemetry:
+            return
+        try:
+            now = datetime.now(timezone.utc).isoformat()
+            lats_json = json.dumps(stat.latencies_ms[-200:])
+            with memory.open_db() as (conn, _):
+                conn.execute(
+                    """
+                    INSERT INTO provider_telemetry (model_key, calls, failures, total_cost_usd, savings_vs_reasoning_usd, latencies_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(model_key) DO UPDATE SET
+                        calls = excluded.calls,
+                        failures = excluded.failures,
+                        total_cost_usd = excluded.total_cost_usd,
+                        savings_vs_reasoning_usd = excluded.savings_vs_reasoning_usd,
+                        latencies_json = excluded.latencies_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, stat.calls, stat.failures, stat.total_cost_usd, stat.savings_vs_reasoning_usd, lats_json, now),
+                )
+                conn.commit()
+        except Exception:
+            pass
 
     @staticmethod
     def available_providers() -> Dict[str, bool]:
@@ -117,7 +209,7 @@ class ProviderOrchestrator:
             return (pref, configured, exact_tier, p.output_cost_per_1m, -p.context_window, p.provider, p.model)
 
         ordered = sorted(eligible, key=score)
-        return {
+        out: Dict[str, Any] = {
             "policy": {
                 "complexity": tier,
                 "privacy_mode": privacy_mode,
@@ -125,13 +217,20 @@ class ProviderOrchestrator:
                 "requires_structured": requires_structured,
                 "min_context": min_context,
                 "max_cost_per_1m_out": max_cost_per_1m_out,
-                "retry_policy": {"strategy": "exponential_backoff", "base_delay_s": 0.5, "max_delay_s": 8.0},
+                "retry_policy": {
+                    "strategy": "exponential_backoff",
+                    "base_delay_s": RETRY_BASE_DELAY_S,
+                    "max_delay_s": RETRY_MAX_DELAY_S,
+                },
             },
             "primary": asdict(ordered[0]) if ordered else None,
             "fallbacks": [asdict(m) for m in ordered[1:5]],
             "eligible_count": len(ordered),
             "configured_providers": avail,
         }
+        if self.catalog_warnings:
+            out["catalog_warnings"] = list(self.catalog_warnings)
+        return out
 
     def _reasoning_baseline_for(self, provider: str) -> Optional[ModelProfile]:
         same_prov = [p for p in self.profiles if p.provider == provider and p.tier == "reasoning"]
@@ -155,6 +254,8 @@ class ProviderOrchestrator:
         if not success:
             stat.failures += 1
         stat.latencies_ms.append(max(0.0, float(latency_ms)))
+        if len(stat.latencies_ms) > 200:
+            stat.latencies_ms = stat.latencies_ms[-200:]
         prof = next((p for p in self.profiles if p.provider == provider and p.model == model), None)
         if prof:
             in_tok = max(0, input_tokens)
@@ -165,6 +266,7 @@ class ProviderOrchestrator:
             if ref and (prof.tier != "reasoning" or prof.output_cost_per_1m < ref.output_cost_per_1m):
                 ref_cost = (in_tok / 1_000_000.0) * ref.input_cost_per_1m + (out_tok / 1_000_000.0) * ref.output_cost_per_1m
                 stat.savings_vs_reasoning_usd += max(0.0, ref_cost - cost)
+        self._save_telemetry_row(key, stat)
         med = statistics.median(stat.latencies_ms) if stat.latencies_ms else 0.0
         return {
             "model": key,
@@ -311,6 +413,7 @@ class ProviderOrchestrator:
                 preferred_provider=preferred_provider,
                 requires_tools=False,
                 requires_structured=False,
+                max_cost_per_1m_out=max_cost_per_1m_out,
             )
             for ec in [esc_plan.get("primary")] + list(esc_plan.get("fallbacks", [])):
                 if ec and (ec["provider"], ec["model"]) not in seen:
@@ -324,10 +427,13 @@ class ProviderOrchestrator:
         avail = self.available_providers()
         attempts: List[Dict[str, Any]] = []
         failed_auth_providers: set[str] = set()
+        tier_rank = {"fast": 1, "balanced": 2, "reasoning": 3}
+        req_rank = tier_rank.get(task_complexity, 2)
         for cand in candidates:
             provider = cand["provider"]
             model = cand["model"]
-            is_escalated = bool(cand.get("_escalated", False))
+            cand_rank = tier_rank.get(str(cand.get("tier") or "balanced"), 2)
+            is_escalated = bool(cand.get("_escalated", False) or (auto_escalate and cand_rank > req_rank))
             if provider in failed_auth_providers:
                 attempts.append({"provider": provider, "model": model, "status": "skipped_auth_failed"})
                 continue
@@ -345,14 +451,16 @@ class ProviderOrchestrator:
             for try_idx in range(retries + 1):
                 t0 = time.monotonic()
                 try:
-                    status_code, _, body = security.safe_http_request(
-                        req_spec["url"],
-                        method="POST",
-                        headers=req_spec["headers"],
-                        data=json.dumps(req_spec["payload"]),
-                        timeout=timeout_s,
-                        allow_mutating=True,
-                    )
+                    req_kwargs: Dict[str, Any] = {
+                        "method": "POST",
+                        "headers": req_spec["headers"],
+                        "data": json.dumps(req_spec["payload"]),
+                        "timeout": timeout_s,
+                        "allow_mutating": True,
+                    }
+                    if provider == "ollama":
+                        req_kwargs["allow_local"] = True
+                    status_code, _, body = security.safe_http_request(req_spec["url"], **req_kwargs)
                     elapsed_ms = (time.monotonic() - t0) * 1000.0
                     if 200 <= status_code < 300:
                         parsed = json.loads(body)
@@ -404,7 +512,7 @@ class ProviderOrchestrator:
                         "detail": security.redact_secrets(str(exc))[:180],
                     })
                 if try_idx < retries:
-                    time.sleep(min(0.2 * (2 ** try_idx), 1.0))
+                    time.sleep(min(RETRY_BASE_DELAY_S * (2 ** try_idx), RETRY_MAX_DELAY_S))
 
         return {
             "status": "no_configured_provider_succeeded",

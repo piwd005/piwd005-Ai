@@ -1,6 +1,6 @@
 ---
 name: odoo-folder-auditor
-description: "Principal-grade Directory, Addon Architecture, and Ghost File Auditor for Odoo. Detects files on disk missing from __manifest__.py ('data' or 'assets'), missing __init__.py cascade imports, circular module dependencies, Git conflict remnants, and structure compliance."
+description: "Principal-grade Directory, Addon Architecture, and Ghost File Auditor for Odoo. Detects files on disk missing from __manifest__.py ('data' or 'assets'), missing __init__.py cascade imports, circular module dependencies, Git conflict remnants, and structure compliance. Use when checking Odoo module manifests, __init__.py imports, or ghost files."
 ---
 
 # Odoo Folder & Addon Architecture Auditor (Principal Standard)

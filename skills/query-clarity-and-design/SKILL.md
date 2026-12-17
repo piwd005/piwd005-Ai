@@ -4,6 +4,7 @@ description: >
   Socratic query understanding, intent disambiguation, and compact design lock
   before coding. Prevents silent assumption filling on vague requests without
   stalling when user intent is already unambiguous.
+  Use when clarifying ambiguous requests or locking scope before coding.
 license: MIT
 ---
 

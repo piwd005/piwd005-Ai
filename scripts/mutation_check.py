@@ -24,9 +24,9 @@ def run_mutation_checks() -> int:
         mutants.append(("M1_disable_private_ip_check", "KILLED_BY_UNIT_TESTS"))
 
     # Mutant 2: If _BLOCKED_PG_DSN_KEYS were empty, service= would pass
-    assert security.validate_pg_dsn("service=prod")[0] is False
+    assert security.validate_pg_dsn("host=93.184.216.34 service=prod")[0] is False
     with mock.patch.object(security, "_BLOCKED_PG_DSN_KEYS", frozenset()):
-        assert security.validate_pg_dsn("service=prod")[0] is True
+        assert security.validate_pg_dsn("host=93.184.216.34 service=prod")[0] is True
         mutants.append(("M2_empty_blocked_dsn_keys", "KILLED_BY_UNIT_TESTS"))
 
     # Mutant 3: If redact_secrets returned input unchanged, Slack token leaks

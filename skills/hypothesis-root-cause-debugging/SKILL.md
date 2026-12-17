@@ -4,6 +4,7 @@ description: >
   Evidence-first root-cause debugging discipline with single-hypothesis isolation,
   caller blast-radius checks, and a strict 3-strike architectural escalation gate
   to prevent low/medium models from symptom-patching loops.
+  Use when diagnosing bugs or test failures without symptom patching.
 license: MIT
 ---
 

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "domain-security-db",
+  "name": "AppSec & Database Engineering Pack",
+  "category": "domain",
+  "version": "1.0.0",
+  "description": "OWASP Top 10 SAST, Semgrep/Gitleaks gates, and PostgreSQL/SQLite/Redis schema and indexing checks.",
+  "detect": {
+    "files": ["alembic.ini", "prisma/schema.prisma", ".semgrep.yml"],
+    "extensions": [".sql"],
+    "markers": ["psycopg", "asyncpg", "sqlalchemy", "typeorm", "prisma", "pg", "redis", "mongoose"]
+  },
+  "commands": {
+    "build": [],
+    "lint": [],
+    "typecheck": [],
+    "test": [],
+    "audit_deps": []
+  },
+  "skills": ["owasp-security-auditor", "postgres-dba-guru", "universal-security-auditor", "universal-database-architect"],
+  "mcp_tools": ["super_sec_audit", "super_db_check", "super_git_audit"],
+  "databases": [],
+  "priority": 29
+}

@@ -1,6 +1,6 @@
 ---
 name: fastapi-backend
-description: "Senior FastAPI & Python Backend Architect: Pydantic v2 strict schemas, async SQLAlchemy 2.0, Alembic non-blocking migrations, dependency-injected auth/RBAC, idempotency keys, and pytest integration suites."
+description: "Senior FastAPI & Python Backend Architect: Pydantic v2 strict schemas, async SQLAlchemy 2.0, Alembic non-blocking migrations, dependency-injected auth/RBAC, idempotency keys, and pytest integration suites. Use when building FastAPI routes, Pydantic v2 schemas, or async SQLAlchemy services."
 ---
 
 # Senior FastAPI & Async Python Production Standard

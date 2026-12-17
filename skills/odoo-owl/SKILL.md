@@ -1,10 +1,8 @@
 ---
 name: odoo-owl
 description: >-
-  Develop, debug, and architect modern Odoo OWL (Odoo Web Library) components,
-  custom field widgets, client actions, view extensions, systray items, and
-  reactive UI elements for Odoo 17, 18, 19, and 20. Use when creating or
-  modifying JavaScript, XML Owl templates, or SCSS under static/src/.
+  Odoo OWL 2.0 components, field widgets, client actions, view patches, and @odoo/hoot frontend tests (Odoo 17-20).
+  Use when creating, patching, or testing JS, QWeb, or SCSS under static/src/ or static/tests/.
 ---
 
 # Odoo OWL 2.0 Web Component Development
@@ -194,3 +192,49 @@ registry.category("systray").add("my_addon.systray_item", systrayItem, { sequenc
     ],
 },
 ```
+
+---
+
+## 5. Extending Views with `patch` & `@odoo/hoot` Testing (Odoo 18-20)
+
+```javascript
+/** @odoo-module **/
+import { patch } from "@web/core/utils/patch";
+import { ListController } from "@web/views/list/list_controller";
+
+patch(ListController.prototype, {
+    setup() {
+        super.setup(...arguments);
+    },
+    async onCustomBatchAction() {
+        const selectedResIds = await this.getSelectedResIds();
+        if (!selectedResIds.length) return;
+        await this.model.orm.call(this.props.resModel, "action_batch_process", [selectedResIds]);
+        await this.model.load();
+    },
+});
+```
+
+```javascript
+/** @odoo-module **/
+import { describe, expect, test } from "@odoo/hoot";
+import { mountWithCleanup } from "@web/../tests/web_test_helpers";
+import { MyFieldWidget } from "@my_addon/js/my_custom_widget";
+
+describe("MyFieldWidget", () => {
+    test("renders record value", async () => {
+        const fixture = await mountWithCleanup(MyFieldWidget, {
+            props: { name: "title", record: { data: { title: "Demo" } }, readonly: true },
+        });
+        expect(fixture.textContent).toContain("Demo");
+    });
+});
+```
+
+---
+
+## 6. Refresh (`F5`) Persistence, Route Hygiene & Popout Safety
+
+1. **Never Rely Solely on `action.params`**: On `F5` refresh, resolve active `res_id` across `props.action.params?.res_id`, `context.active_id`, URL query/path (`/action-\d+/(\d+)/`), and `sessionStorage`; normalize repeated `/action-X/...` segments with `window.history.replaceState`.
+2. **Prevent Sidebar Grid Clipping**: Use `grid-template-columns: repeat(2, minmax(0, 1fr));` with `min-width: 0; overflow: hidden; text-overflow: ellipsis;`.
+3. **Escape Overflow Containers**: Position action popouts with `position: fixed` via `getBoundingClientRect()` so dropdowns never clip behind scrollable containers.

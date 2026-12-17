@@ -1,0 +1,45 @@
+rules:
+  - id: piwd005.python.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "Avoid subprocess(..., shell=True); pass a list of arguments."
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+  - id: piwd005.python.unsafe-yaml-load
+    languages: [python]
+    severity: ERROR
+    message: "Use yaml.safe_load() instead of yaml.load()."
+    pattern: yaml.load($X)
+  - id: piwd005.python.unsafe-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: "Avoid eval() or exec() on dynamic input."
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: exec($X)
+  - id: piwd005.js.innerhtml-sink
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Avoid assigning untrusted strings to innerHTML."
+    pattern: $EL.innerHTML = $VAL
+  - id: piwd005.go.exec-command-shell
+    languages: [go]
+    severity: ERROR
+    message: "Avoid invoking sh -c via exec.Command; pass direct binary args."
+    pattern: exec.Command("sh", "-c", ...)
+  - id: piwd005.php.unsafe-shell-eval
+    languages: [php]
+    severity: ERROR
+    message: "Avoid dynamic shell_exec/eval in PHP handlers."
+    pattern-either:
+      - pattern: shell_exec($X)
+      - pattern: eval($X)
+  - id: piwd005.java.runtime-exec
+    languages: [java]
+    severity: ERROR
+    message: "Avoid Runtime.getRuntime().exec() on dynamic command strings."
+    pattern: Runtime.getRuntime().exec($CMD)
+  - id: piwd005.ruby.unsafe-eval
+    languages: [ruby]
+    severity: ERROR
+    message: "Avoid Kernel.eval/eval on dynamic strings."
+    pattern: eval($X)

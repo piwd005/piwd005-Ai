@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-typescript",
+  "name": "TypeScript & JavaScript Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "Node.js, TypeScript, React, Next.js, Vue, and Angular adapter with tsc, ESLint, npm/pnpm tests, and npm audit.",
+  "detect": {
+    "files": ["package.json", "tsconfig.json"],
+    "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+    "markers": ["typescript", "next", "react", "vue", "@angular/core"]
+  },
+  "commands": {
+    "build": [["npm", "run", "build"]],
+    "lint": [["npm", "run", "lint"]],
+    "typecheck": [["npx", "--no-install", "tsc", "--noEmit"]],
+    "test": [["npm", "test", "--", "--watchAll=false"]],
+    "audit_deps": [["npm", "audit", "--audit-level=high"]]
+  },
+  "skills": ["react-nextjs-expert", "frontend-developer", "responsive-web-designer"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_web_audit"],
+  "databases": [],
+  "priority": 11
+}

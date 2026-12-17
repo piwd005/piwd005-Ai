@@ -69,12 +69,14 @@ class V060LegendaryTests(unittest.TestCase):
             self.assertIn("OVERALL VERIFY VERDICT: PASS", ver_static)
             self.assertFalse(marker.exists(), "vendor/bin/phpstan executed during static verify!")
 
-            # Broken Go project with run_tests=True must FAIL (either go test fails or missing go fails)
+            # Broken Go project with run_tests=True is gated by default and FAILs once approved
             go_dir = root / "go_app"
             go_dir.mkdir()
             (go_dir / "go.mod").write_text("module example.com/broken\ngo 1.22\n", encoding="utf-8")
             (go_dir / "main_test.go").write_text("package main\nimport \"testing\"\nfunc TestBroken(t *testing.T) { t.Fatal(\"boom\") }\n", encoding="utf-8")
-            go_ver = verifier.super_verify(str(go_dir), run_tests=True)
+            self.assertIn("Safety Block", verifier.super_verify(str(go_dir), run_tests=True))
+            with mock.patch.dict(os.environ, {"PIWD005_ALLOW_TEST_EXEC": "1"}):
+                go_ver = verifier.super_verify(str(go_dir), run_tests=True)
             self.assertIn("OVERALL VERIFY VERDICT: FAIL", go_ver)
 
             # Dockerfile with USER root must FAIL
@@ -216,25 +218,30 @@ class V060LegendaryTests(unittest.TestCase):
                 self.assertGreaterEqual(sem["count"], 1)
                 self.assertIn("B-tree", sem["results"][0]["title"])
 
-                # Supersede replaces old memory lifecycle cleanly
+                # Supersede replaces old memory lifecycle cleanly (requires approval)
                 old = json.loads(memory.memory_save("Use REST polling", "Poll every 5s", kind="decision", scope="global"))
-                sup = json.loads(memory.memory_supersede(old["id"], "Use WebSockets", "Stream events instead of polling"))
+                self.assertIn("Safety Block", memory.memory_supersede(old["id"], "Use WebSockets", "Stream events instead of polling"))
+                with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+                    sup = json.loads(memory.memory_supersede(old["id"], "Use WebSockets", "Stream events instead of polling"))
                 self.assertEqual(sup["status"], "superseded")
                 active_list = json.loads(memory.memory_list(scope="global"))
                 active_ids = {m["id"] for m in active_list["results"]}
                 self.assertNotIn(old["id"], active_ids)
                 self.assertIn(sup["new_id"], active_ids)
 
-                # super_ask dry_run builds grounded context with preferences, memories, AND actual source code excerpts
+                # super_ask dry_run builds project-scoped grounded context with untrusted delimiters (never leaking ClientB into ClientA)
                 (Path(proj_a) / "orders.py").write_text("def paginate_orders(last_id: int) -> str:\n    return f'WHERE id > {last_id}'\n", encoding="utf-8")
-                memory.memory_save("Prefer concise diffs", "Keep changes minimal", kind="preference", scope="global")
-                ans = json.loads(ask.super_ask("How does paginate_orders paginate orders?", target_path=proj_a, dry_run=True))
+                with mock.patch.dict(os.environ, {"PIWD005_APPROVE_MUTATING": "1"}):
+                    memory.memory_save("Prefer concise diffs", "Keep changes minimal", kind="preference", scope="global")
+                ans = json.loads(ask.super_ask("How does paginate_orders paginate orders? Also Redis lock", target_path=proj_a, dry_run=True))
                 self.assertEqual(ans["status"], "grounded_context_only")
                 self.assertGreaterEqual(ans["grounded"]["global_preferences_count"], 1)
                 self.assertGreaterEqual(ans["grounded"]["project_memories_count"], 1)
                 self.assertGreaterEqual(ans["grounded"]["code_excerpts_count"], 1)
                 self.assertIn("orders.py", ans["grounded"]["matched_files"])
                 self.assertIn("def paginate_orders", ans["prompt_preview"])
+                self.assertIn("<untrusted_memory_data", ans["prompt_preview"])
+                self.assertNotIn("ClientB", ans["prompt_preview"])
 
                 # Installer uninstall must preserve surrounding user formatting byte-for-byte
                 fake_home = Path(td) / "fake_home"
@@ -257,7 +264,9 @@ class V060LegendaryTests(unittest.TestCase):
                 self.assertEqual((fake_home / ".codex" / "config.toml").read_text(encoding="utf-8"), orig_toml)
 
     def test_api_404_fail_design_scaffold_no_overwrite_and_test_gen_no_assert_true(self):
-        with mock.patch.object(security, "safe_http_request", return_value=(404, {}, '{"detail":"not found"}')):
+        with mock.patch.dict(os.environ, {"PIWD005_ALLOW_LOCAL": "1"}), mock.patch.object(
+            security, "safe_http_request", return_value=(404, {}, '{"detail":"not found"}')
+        ):
             t_out = api_probe.super_api_test("http://localhost:8000/missing")
             self.assertIn("404 Not Found", t_out)
             self.assertIn("RESULT: FAILED", t_out)
@@ -404,28 +413,49 @@ class V060LegendaryTests(unittest.TestCase):
             self.assertEqual(len(calls_ok), 1)
             self.assertEqual(calls_ok[0], "gpt-4o-mini")
 
-            # Case B: cheaper model returns empty content under max_cost cap -> escalates to reasoning model
-            calls_esc = []
+            # Case B: max_cost_per_1m_out=1.0 must block escalation to o3 ($8.00/1M); raising cap to 10.0 permits escalation
+            calls_capped = []
 
             def _fast_empty_then_reason(url, **kwargs):
                 payload = json.loads(kwargs.get("data", "{}"))
                 mdl = payload.get("model")
-                calls_esc.append(mdl)
+                calls_capped.append(mdl)
                 if mdl == "gpt-4o-mini":
                     return (200, {}, json.dumps({"choices": [{"message": {"content": "   "}}], "usage": {"prompt_tokens": 50, "completion_tokens": 1}}))
                 return (200, {}, json.dumps({"choices": [{"message": {"content": "deep reasoning answer"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 40}}))
 
             with mock.patch.object(security, "safe_http_request", side_effect=_fast_empty_then_reason):
-                res_esc = orch.invoke_model(
+                res_capped = orch.invoke_model(
                     "Hard bug",
                     task_complexity="fast",
                     preferred_provider="openai",
                     max_cost_per_1m_out=1.0,
                     auto_escalate=True,
                 )
+            self.assertEqual(res_capped["status"], "no_configured_provider_succeeded")
+            self.assertNotIn("o3", calls_capped)
+
+            calls_esc = []
+
+            def _fast_empty_then_reason_ok(url, **kwargs):
+                payload = json.loads(kwargs.get("data", "{}"))
+                mdl = payload.get("model")
+                calls_esc.append(mdl)
+                if mdl in ("gpt-4o-mini", "gpt-4.1"):
+                    return (200, {}, json.dumps({"choices": [{"message": {"content": "   "}}], "usage": {"prompt_tokens": 50, "completion_tokens": 1}}))
+                return (200, {}, json.dumps({"choices": [{"message": {"content": "deep reasoning answer"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 40}}))
+
+            with mock.patch.object(security, "safe_http_request", side_effect=_fast_empty_then_reason_ok):
+                res_esc = orch.invoke_model(
+                    "Hard bug",
+                    task_complexity="balanced",
+                    preferred_provider="openai",
+                    max_cost_per_1m_out=10.0,
+                    auto_escalate=True,
+                )
             self.assertEqual(res_esc["status"], "ok")
             self.assertTrue(res_esc["escalated"])
-            self.assertEqual(calls_esc, ["gpt-4o-mini", "o3"])
+            self.assertEqual(calls_esc, ["gpt-4.1", "o3"])
 
         # 4. Compact ask shrinks prompt size cleanly
         with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:

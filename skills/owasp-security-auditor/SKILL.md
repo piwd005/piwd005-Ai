@@ -1,6 +1,6 @@
 ---
 name: owasp-security-auditor
-description: "Principal OWASP Top 10 Application Security Auditor: SAST scanning, SQLi/XSS/SSRF/CSRF/IDOR elimination, Argon2id/bcrypt password hashing, AES-256-GCM encryption, and zero-secret enforcement."
+description: "Principal OWASP Top 10 Application Security Auditor: SAST scanning, SQLi/XSS/SSRF/CSRF/IDOR elimination, Argon2id/bcrypt password hashing, AES-256-GCM encryption, and zero-secret enforcement. Use when auditing code for OWASP Top 10, SQLi/XSS/SSRF, or secret leaks."
 ---
 
 # OWASP Top 10 Application Security Audit Standard

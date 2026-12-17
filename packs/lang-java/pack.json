@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "lang-java",
+  "name": "Java & JVM Language Pack",
+  "category": "language",
+  "version": "1.0.0",
+  "description": "Java Maven/Gradle and Spring Boot adapter with build, verify, and dependency checks.",
+  "detect": {
+    "files": ["pom.xml", "build.gradle", "build.gradle.kts"],
+    "extensions": [".java"],
+    "markers": ["spring-boot", "springframework.boot", "quarkus", "micronaut"]
+  },
+  "commands": {
+    "build": [["mvn", "-B", "compile"]],
+    "lint": [],
+    "typecheck": [],
+    "test": [["mvn", "-B", "test"]],
+    "audit_deps": []
+  },
+  "skills": ["clean-architecture-polyglot", "microservices-event-driven", "postgres-dba-guru"],
+  "mcp_tools": ["super_context", "super_intelligence", "super_verify", "super_sec_audit"],
+  "databases": [],
+  "priority": 14
+}

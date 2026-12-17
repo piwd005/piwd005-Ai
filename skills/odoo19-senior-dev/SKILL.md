@@ -1,11 +1,8 @@
 ---
 name: odoo19-senior-dev
 description: >-
-  Master guide and reference for Odoo 19 senior-level development.
-  Covers Odoo 19 ORM paradigms, <list> views, chatter <chatter/>, direct python expressions
-  for invisible/readonly, _compute_display_name, OWL frontend standards with useService,
-  defensive relational navigation, security auditing, and single-turn zero-defect implementation.
-  Use when developing, refactoring, or reviewing modules for Odoo 19.
+  Senior Odoo 19 & 20 development: ORM paradigms, <list>/<chatter/>, Python 3.12+, QWeb reports, and @odoo/hoot.
+  Use when building, refactoring, or reviewing Odoo 19 or 20 modules.
 ---
 
 # Odoo 19 Senior Developer Master Guide
@@ -233,5 +230,14 @@ When implementing or inheriting QWeb reports with `web.external_layout`:
 - [ ] No `attrs=`, no `states=`, no `name_get()`.
 - [ ] Relational field accesses are guarded against `False`.
 - [ ] `ir.model.access.csv` includes all models with strict CRUD privileges.
-- [ ] `__manifest__.py` has correct version (`19.0.1.0.0`), license (`LGPL-3`), and complete `depends`.
+- [ ] `__manifest__.py` has correct version (`19.0.1.0.0` / `20.0.1.0.0`), license (`LGPL-3`), and complete `depends`.
 - [ ] Module passes `odoo-dev lint` and `odoo-dev validate-manifest`.
+
+---
+
+## 6. Odoo 20 Deltas (Python 3.12+, Explicit View Bindings & Hoot)
+
+- **Python 3.12+**: Use `datetime.now(timezone.utc)` (never `utcnow()`) and `fields.Date.context_today(self)` (never `date.today()`).
+- **Explicit `ir.actions.act_window.view`**: Always provide `<field name="view_id" ref="..."/>` when binding custom `list`/`form` views to a window action.
+- **Interactive Child Checklists**: Provide `@api.onchange('template_id')`, an explicit reload button (`action_reload_template`), and `create()` auto-initialization without locking child lists unless business rules require it.
+- **Frontend Tests**: Use `@odoo/hoot` (`mountWithCleanup`, `makeMockEnv`) under `static/tests/`.

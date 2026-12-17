@@ -101,7 +101,7 @@ def memory_list(scope: str = "", kind: str = "", include_inactive: bool = False,
 @server.tool()
 def memory_delete(memory_id: int) -> str:
     """Delete a stored memory entry by numeric ID."""
-    return audit_log.audited_call("memory_delete", "mutating", memory.memory_delete, memory_id, target=str(memory_id))
+    return audit_log.audited_call("memory_delete", "destructive", memory.memory_delete, memory_id, target=str(memory_id))
 
 
 @server.tool()

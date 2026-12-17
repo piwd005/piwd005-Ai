@@ -1,6 +1,6 @@
 ---
 name: devops-docker-sre
-description: "Principal DevOps, Docker & SRE Standard: multi-stage Dockerfiles, pinned base tags, non-root USER, HEALTHCHECK, graceful SIGTERM shutdown, Compose restart/resource limits, and CI/CD gates."
+description: "Principal DevOps, Docker & SRE Standard: multi-stage Dockerfiles, pinned base tags, non-root USER, HEALTHCHECK, graceful SIGTERM shutdown, Compose restart/resource limits, and CI/CD gates. Use when writing multi-stage Dockerfiles, Compose stacks, or CI/CD gates."
 ---
 
 # DevOps, Docker & SRE Production Standard

@@ -1,6 +1,6 @@
 ---
 name: odoo-visual-inspector
-description: "Principal-grade Server Visual Screenshot & UI Health Inspector for Odoo 19 & 20. Executes automated page captures via Playwright/DevTools, detects Blank Pages (White Screen of Death), uncaught JavaScript errors, Odoo crash modals (.o_error_dialog), and verifies UI alignment and responsive layouts."
+description: "Principal-grade Server Visual Screenshot & UI Health Inspector for Odoo 19 & 20. Executes automated page captures via Playwright/DevTools, detects Blank Pages (White Screen of Death), uncaught JavaScript errors, Odoo crash modals (.o_error_dialog), and verifies UI alignment and responsive layouts. Use when capturing Odoo screenshots to detect WSOD, JS errors, or modal crashes."
 ---
 
 # Odoo Visual Screenshot & UI Health Inspector (Principal Standard)

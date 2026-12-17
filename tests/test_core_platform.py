@@ -19,7 +19,7 @@ TEST_WORK_ROOT = str(security.get_private_tmp_dir())
 
 class CorePlatformTests(unittest.TestCase):
     def test_provider_orchestration_routing_privacy_and_telemetry(self):
-        orch = providers.ProviderOrchestrator()
+        orch = providers.ProviderOrchestrator(persist_telemetry=False)
         plan_reason = orch.select_chain(task_complexity="reasoning", preferred_provider="anthropic", min_context=100000)
         self.assertEqual(plan_reason["primary"]["provider"], "anthropic")
         self.assertGreaterEqual(len(plan_reason["fallbacks"]), 1)

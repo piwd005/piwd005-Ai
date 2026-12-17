@@ -1,6 +1,6 @@
 ---
 name: odoo-api-integrations
-description: Senior Architect standards for designing, securing, and implementing Odoo REST APIs, Webhooks, OAuth2, and bidirectional external system integrations.
+description: Senior Architect standards for designing, securing, and implementing Odoo REST APIs, Webhooks, OAuth2, and bidirectional external system integrations. Use when building Odoo REST APIs, webhooks, OAuth2, or external syncs.
 ---
 
 # Odoo API & Webhook Architecture Directives (Better-Than-Senior Standard)
