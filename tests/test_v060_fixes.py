@@ -335,6 +335,107 @@ class V060LegendaryTests(unittest.TestCase):
             self.assertEqual(data["status"], "grounded_context_only")
             self.assertGreaterEqual(data["grounded"]["global_preferences_count"], 1)
 
+    def test_thinking_cost_tiering_cascade_and_compact_ask(self):
+        # 1. Verify new skills, agents, Law 28, and compact rule files
+        for rel in (
+            "skills/first-principles-planner/SKILL.md",
+            "skills/hypothesis-root-cause-debugging/SKILL.md",
+            "skills/cost-aware-model-tiering/SKILL.md",
+            "plugins/super-dev/agents/principal-thinker-planner.md",
+            "plugins/super-dev/agents/root-cause-debugger.md",
+            "plugins/super-dev/agents/cost-aware-implementer.md",
+        ):
+            self.assertTrue((REPO_ROOT / rel).is_file(), f"Missing {rel}")
+        laws_txt = (REPO_ROOT / "docs" / "PRINCIPAL_ENGINEERING_LAWS.md").read_text(encoding="utf-8")
+        self.assertIn("Law 28", laws_txt)
+        agents_bytes = (REPO_ROOT / "AGENTS.md").read_bytes()
+        gemini_bytes = (REPO_ROOT / "GEMINI.md").read_bytes()
+        self.assertLessEqual(len(agents_bytes), 22000)
+        self.assertLessEqual(len(gemini_bytes), 22000)
+
+        # 2. Router 3-tier classification & cost_strategy output
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            (Path(td) / "pyproject.toml").write_text("dependencies = ['fastapi']\n", encoding="utf-8")
+            fast_r = json.loads(router.route_task("fix docstring typo and format comments", td))
+            self.assertEqual(fast_r["recommended_model_tier"], "fast")
+            self.assertEqual(fast_r["cost_strategy"]["recommended_subagent"], "cost-aware-implementer")
+            self.assertGreater(fast_r["cost_strategy"]["estimated_output_savings_vs_reasoning_pct"], 50.0)
+
+            dbg_r = json.loads(router.route_task("debug failing test traceback and reduce token cost", td))
+            dbg_skills = [s["skill"] for s in dbg_r["recommended_skills"]]
+            self.assertTrue(
+                "hypothesis-root-cause-debugging" in dbg_skills or "cost-aware-model-tiering" in dbg_skills,
+                dbg_skills,
+            )
+            self.assertEqual(dbg_r["cost_strategy"]["recommended_subagent"], "root-cause-debugger")
+
+            arch_r = json.loads(router.route_task("architect distributed outbox migration", td))
+            self.assertEqual(arch_r["recommended_model_tier"], "reasoning")
+            self.assertTrue(arch_r["cost_strategy"]["planner_worker_split"])
+            self.assertEqual(arch_r["cost_strategy"]["recommended_subagent"], "principal-thinker-planner")
+
+        # 3. Provider cost cap, reasoning savings telemetry, and cascade escalation
+        orch = providers.ProviderOrchestrator()
+        capped = orch.select_chain(task_complexity="reasoning", max_cost_per_1m_out=1.0)
+        if capped["primary"] is not None:
+            self.assertLessEqual(capped["primary"]["output_cost_per_1m"], 1.0)
+
+        tel = orch.record_invocation("anthropic", "claude-haiku-4-5", latency_ms=40.0, input_tokens=100000, output_tokens=50000, success=True)
+        self.assertGreater(tel["savings_vs_reasoning_usd"], 0.0)
+
+        mock_env = dict.fromkeys(
+            ["ANTHROPIC" + "_API_KEY", "GEMINI" + "_API_KEY", "GOOGLE" + "_API_KEY", "OPENROUTER" + "_API_KEY", "OLLAMA_HOST", "PIWD005_OLLAMA_HOST"],
+            "",
+        )
+        mock_env["OPENAI" + "_API_KEY"] = "unit-" + "openai"
+        with mock.patch.dict(os.environ, mock_env, clear=False):
+            # Case A: fast model succeeds cleanly -> NO escalation, 1 HTTP call
+            calls_ok = []
+
+            def _fast_ok(url, **kwargs):
+                payload = json.loads(kwargs.get("data", "{}"))
+                calls_ok.append(payload.get("model"))
+                return (200, {}, json.dumps({"choices": [{"message": {"content": "clean answer"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}))
+
+            with mock.patch.object(security, "safe_http_request", side_effect=_fast_ok):
+                res_ok = orch.invoke_model("Check syntax", task_complexity="fast", preferred_provider="openai", auto_escalate=True)
+            self.assertEqual(res_ok["status"], "ok")
+            self.assertFalse(res_ok["escalated"])
+            self.assertEqual(len(calls_ok), 1)
+            self.assertEqual(calls_ok[0], "gpt-4o-mini")
+
+            # Case B: cheaper model returns empty content under max_cost cap -> escalates to reasoning model
+            calls_esc = []
+
+            def _fast_empty_then_reason(url, **kwargs):
+                payload = json.loads(kwargs.get("data", "{}"))
+                mdl = payload.get("model")
+                calls_esc.append(mdl)
+                if mdl == "gpt-4o-mini":
+                    return (200, {}, json.dumps({"choices": [{"message": {"content": "   "}}], "usage": {"prompt_tokens": 50, "completion_tokens": 1}}))
+                return (200, {}, json.dumps({"choices": [{"message": {"content": "deep reasoning answer"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 40}}))
+
+            with mock.patch.object(security, "safe_http_request", side_effect=_fast_empty_then_reason):
+                res_esc = orch.invoke_model(
+                    "Hard bug",
+                    task_complexity="fast",
+                    preferred_provider="openai",
+                    max_cost_per_1m_out=1.0,
+                    auto_escalate=True,
+                )
+            self.assertEqual(res_esc["status"], "ok")
+            self.assertTrue(res_esc["escalated"])
+            self.assertEqual(calls_esc, ["gpt-4o-mini", "o3"])
+
+        # 4. Compact ask shrinks prompt size cleanly
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            long_py = "\n".join(f"def helper_{i}(x):\n    return x + {i}" for i in range(60))
+            (Path(td) / "service.py").write_text(long_py + "\n", encoding="utf-8")
+            full_q = ask.build_grounded_prompt("Explain helper_1 in service.py", td, compact=False)
+            comp_q = ask.build_grounded_prompt("Explain helper_1 in service.py", td, compact=True)
+            self.assertTrue(comp_q["compact"])
+            self.assertLessEqual(len(comp_q["prompt"]), len(full_q["prompt"]))
+
 
 if __name__ == "__main__":
     unittest.main()

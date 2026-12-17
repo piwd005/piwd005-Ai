@@ -166,5 +166,21 @@
     "filename": "Dockerfile",
     "content": "FROM python:3.12-slim\nUSER root\nHEALTHCHECK CMD true\n",
     "expect_in_output": ["VERDICT: FAIL", "USER root"]
+  },
+  {
+    "id": "route-fast-typo-docstring",
+    "type": "route",
+    "task": "fix docstring typo and format comments in utils.py",
+    "stack_files": ["pyproject.toml"],
+    "expect_tier": "fast",
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-debug-cost-tiering",
+    "type": "route",
+    "task": "debug failing test traceback and reduce model token cost with fast model escalation",
+    "stack_files": ["pyproject.toml"],
+    "expect_any_skill": ["hypothesis-root-cause-debugging", "cost-aware-model-tiering"],
+    "forbid_skill_prefix": "odoo"
   }
 ]

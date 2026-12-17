@@ -159,6 +159,8 @@ def super_model_route(
     prompt: str = "",
     system: str = "",
     execute: bool = False,
+    max_cost_per_1m_out: Optional[float] = None,
+    auto_escalate: bool = False,
 ) -> str:
     """Compute a provider-independent routing plan or invoke configured provider adapters when execute=True."""
     orch = providers.ProviderOrchestrator()
@@ -169,6 +171,8 @@ def super_model_route(
             task_complexity=task_complexity,
             privacy_mode=privacy_mode,
             preferred_provider=preferred_provider,
+            max_cost_per_1m_out=max_cost_per_1m_out,
+            auto_escalate=auto_escalate,
         )
         return json.dumps(result, indent=2)
     plan = orch.select_chain(
@@ -177,6 +181,7 @@ def super_model_route(
         min_context=int(min_context),
         privacy_mode=privacy_mode,
         preferred_provider=preferred_provider,
+        max_cost_per_1m_out=max_cost_per_1m_out,
     )
     return json.dumps(plan, indent=2)
 
@@ -189,6 +194,8 @@ def super_ask(
     preferred_provider: str = "",
     execute: bool = True,
     dry_run: bool = False,
+    compact: bool = False,
+    auto_escalate: bool = False,
 ) -> str:
     return ask.super_ask(
         question=question,
@@ -198,6 +205,8 @@ def super_ask(
         preferred_provider=preferred_provider,
         execute=execute,
         dry_run=dry_run,
+        compact=compact,
+        auto_escalate=auto_escalate,
     )
 
 

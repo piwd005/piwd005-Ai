@@ -58,6 +58,8 @@ def super_model_route(
     prompt: str = "",
     system: str = "",
     execute: bool = False,
+    max_cost_per_1m_out: Optional[float] = None,
+    auto_escalate: bool = False,
 ) -> str:
     """Select a provider-independent model routing chain or execute a prompt via configured provider adapters."""
     if execute and privacy_mode != "local_only" and os.environ.get("PIWD005_ALLOW_MODEL_EXEC") != "1":
@@ -75,6 +77,8 @@ def super_model_route(
         prompt=prompt,
         system=system,
         execute=execute,
+        max_cost_per_1m_out=max_cost_per_1m_out,
+        auto_escalate=auto_escalate,
     )
 
 
@@ -187,6 +191,8 @@ def super_ask(
     privacy_mode: str = "standard",
     preferred_provider: str = "",
     execute: bool = False,
+    compact: bool = False,
+    auto_escalate: bool = False,
 ) -> str:
     """Answer or prepare a prompt grounded in project intelligence, global preferences, and semantic memories."""
     ok, msg = security_guard.validate_dir_or_file(target_path)
@@ -206,6 +212,8 @@ def super_ask(
         preferred_provider=preferred_provider,
         execute=execute,
         dry_run=not execute,
+        compact=compact,
+        auto_escalate=auto_escalate,
         target=msg,
     )
 

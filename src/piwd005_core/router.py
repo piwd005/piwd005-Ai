@@ -84,6 +84,18 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
                 k in name_low for k in ("clean-architecture", "universal-fullstack", "universal-architect", "owasp", "postgres")
             ):
                 score += 3
+            if name_low == "first-principles-planner" and any(
+                k in task_low for k in ("plan", "design", "architect", "spec", "implement", "refactor", "build", "feature")
+            ):
+                score += 4
+            if name_low == "hypothesis-root-cause-debugging" and any(
+                k in task_low for k in ("debug", "bug", "fix", "error", "traceback", "fail", "crash", "regression", "deadlock", "flaky")
+            ):
+                score += 5
+            if name_low == "cost-aware-model-tiering" and any(
+                k in task_low for k in ("cost", "token", "budget", "cheap", "tier", "model", "escalat", "quota", "fast model", "low model")
+            ):
+                score += 6
             if score > 0:
                 scored.append((score, entry, desc[:140]))
 
@@ -108,8 +120,58 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
     if is_odoo:
         tools.extend(["odoo_pre_upgrade_audit", "odoo_validate_xml", "odoo_pylint"])
 
-    complexity = "reasoning" if any(k in task_low for k in ("architect", "deadlock", "refactor", "security", "audit", "migration")) else "balanced"
-    model_plan = providers.ProviderOrchestrator().select_chain(task_complexity=complexity)
+    reasoning_terms = (
+        "architect",
+        "deadlock",
+        "race condition",
+        "concurrency",
+        "refactor",
+        "security",
+        "audit",
+        "migration",
+        "threat model",
+        "distributed",
+        "outbox",
+    )
+    fast_terms = (
+        "typo",
+        "docstring",
+        "format",
+        "lint",
+        "rename",
+        "boilerplate",
+        "stub",
+        "explain",
+        "summarize",
+        "readme",
+        "comment",
+        "status",
+        "health check",
+    )
+    is_reasoning = any(k in task_low for k in reasoning_terms)
+    is_fast = (not is_reasoning) and any(k in task_low for k in fast_terms)
+    complexity = "reasoning" if is_reasoning else ("fast" if is_fast else "balanced")
+
+    orch = providers.ProviderOrchestrator()
+    model_plan = orch.select_chain(task_complexity=complexity)
+    primary = model_plan.get("primary") or {}
+
+    if any(k in task_low for k in ("debug", "bug", "error", "traceback", "fail", "crash", "regression")):
+        recommended_subagent = "root-cause-debugger"
+    elif complexity == "reasoning":
+        recommended_subagent = "principal-thinker-planner"
+    elif is_odoo:
+        recommended_subagent = "odoo-elite-developer"
+    else:
+        recommended_subagent = "cost-aware-implementer"
+
+    ref_reason = orch.select_chain(task_complexity="reasoning").get("primary") or {}
+    ref_out_cost = float(ref_reason.get("output_cost_per_1m", 0.0) or 0.0)
+    sel_out_cost = float(primary.get("output_cost_per_1m", 0.0) or 0.0)
+    if ref_out_cost > 0 and sel_out_cost <= ref_out_cost:
+        savings_pct = round(((ref_out_cost - sel_out_cost) / ref_out_cost) * 100.0, 1)
+    else:
+        savings_pct = 0.0
 
     payload: Dict[str, Any] = {
         "task": task,
@@ -119,5 +181,13 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
         "recommended_tools": list(dict.fromkeys(tools)),
         "recommended_model_tier": complexity,
         "primary_model": model_plan.get("primary"),
+        "cost_strategy": {
+            "recommended_tier": complexity,
+            "recommended_subagent": recommended_subagent,
+            "planner_worker_split": complexity == "reasoning",
+            "estimated_output_savings_vs_reasoning_pct": savings_pct,
+            "preflight_zero_token_tools": ["memory_project_brief", "super_intelligence", "super_context"],
+            "escalation_rule": "Run deterministic tools first; execute spec on fast/balanced + super_verify and escalate to reasoning only after 2 failed attempts (3-Strike Gate).",
+        },
     }
     return json.dumps(payload, indent=2)

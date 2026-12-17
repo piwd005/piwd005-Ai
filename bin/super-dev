@@ -164,6 +164,8 @@ def main():
     p_mr.add_argument("--privacy", choices=["standard", "local_only"], default="standard")
     p_mr.add_argument("--provider", default="", help="Preferred provider (anthropic, openai, gemini, ollama, openrouter)")
     p_mr.add_argument("--min-context", type=int, default=16000)
+    p_mr.add_argument("--max-cost", type=float, default=None, help="Maximum output USD per 1M tokens cap (e.g. 1.0 or 8.0)")
+    p_mr.add_argument("--auto-escalate", action="store_true", help="Escalate from fast/balanced to reasoning only if cheaper tier fails or returns empty")
     p_mr.add_argument("--prompt", default="", help="Optional prompt to invoke against configured provider chain")
     p_mr.add_argument("--system", default="", help="Optional system prompt when --execute is set")
     p_mr.add_argument("--execute", action="store_true", help="Invoke the selected configured provider with retry & fallback")
@@ -175,6 +177,8 @@ def main():
     p_ask.add_argument("--complexity", choices=["fast", "balanced", "reasoning"], default="balanced")
     p_ask.add_argument("--privacy", choices=["standard", "local_only"], default="standard")
     p_ask.add_argument("--provider", default="", help="Preferred provider (anthropic, openai, gemini, ollama, openrouter)")
+    p_ask.add_argument("--compact", action="store_true", help="Pack a shorter grounded prompt to save input tokens")
+    p_ask.add_argument("--auto-escalate", action="store_true", help="Escalate from fast/balanced to reasoning only if cheaper tier fails")
     p_ask.add_argument("--dry-run", action="store_true", help="Output grounded prompt & routing plan without calling an external model")
 
     # 23. remember
@@ -292,6 +296,8 @@ def main():
                 prompt=args.prompt,
                 system=args.system,
                 execute=args.execute,
+                max_cost_per_1m_out=args.max_cost,
+                auto_escalate=args.auto_escalate,
             )
         )
     elif args.command == "ask":
@@ -304,6 +310,8 @@ def main():
                 preferred_provider=args.provider,
                 execute=not args.dry_run,
                 dry_run=args.dry_run,
+                compact=args.compact,
+                auto_escalate=args.auto_escalate,
             )
         )
     elif args.command == "remember":

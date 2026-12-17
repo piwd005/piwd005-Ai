@@ -42,6 +42,23 @@
         "default": false,
         "title": "Execute",
         "type": "boolean"
+      },
+      "max_cost_per_1m_out": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Max Cost Per 1M Out"
+      },
+      "auto_escalate": {
+        "default": false,
+        "title": "Auto Escalate",
+        "type": "boolean"
       }
     },
     "title": "super_model_routeArguments",

@@ -44,6 +44,7 @@ class ProviderTelemetry:
     calls: int = 0
     failures: int = 0
     total_cost_usd: float = 0.0
+    savings_vs_reasoning_usd: float = 0.0
     latencies_ms: List[float] = field(default_factory=list)
 
 
@@ -123,6 +124,7 @@ class ProviderOrchestrator:
                 "requires_tools": requires_tools,
                 "requires_structured": requires_structured,
                 "min_context": min_context,
+                "max_cost_per_1m_out": max_cost_per_1m_out,
                 "retry_policy": {"strategy": "exponential_backoff", "base_delay_s": 0.5, "max_delay_s": 8.0},
             },
             "primary": asdict(ordered[0]) if ordered else None,
@@ -130,6 +132,13 @@ class ProviderOrchestrator:
             "eligible_count": len(ordered),
             "configured_providers": avail,
         }
+
+    def _reasoning_baseline_for(self, provider: str) -> Optional[ModelProfile]:
+        same_prov = [p for p in self.profiles if p.provider == provider and p.tier == "reasoning"]
+        if same_prov:
+            return min(same_prov, key=lambda p: p.output_cost_per_1m)
+        paid_reason = [p for p in self.profiles if p.tier == "reasoning" and p.output_cost_per_1m > 0]
+        return min(paid_reason, key=lambda p: p.output_cost_per_1m) if paid_reason else None
 
     def record_invocation(
         self,
@@ -148,10 +157,14 @@ class ProviderOrchestrator:
         stat.latencies_ms.append(max(0.0, float(latency_ms)))
         prof = next((p for p in self.profiles if p.provider == provider and p.model == model), None)
         if prof:
-            cost = (max(0, input_tokens) / 1_000_000.0) * prof.input_cost_per_1m + (
-                max(0, output_tokens) / 1_000_000.0
-            ) * prof.output_cost_per_1m
+            in_tok = max(0, input_tokens)
+            out_tok = max(0, output_tokens)
+            cost = (in_tok / 1_000_000.0) * prof.input_cost_per_1m + (out_tok / 1_000_000.0) * prof.output_cost_per_1m
             stat.total_cost_usd += cost
+            ref = self._reasoning_baseline_for(provider)
+            if ref and (prof.tier != "reasoning" or prof.output_cost_per_1m < ref.output_cost_per_1m):
+                ref_cost = (in_tok / 1_000_000.0) * ref.input_cost_per_1m + (out_tok / 1_000_000.0) * ref.output_cost_per_1m
+                stat.savings_vs_reasoning_usd += max(0.0, ref_cost - cost)
         med = statistics.median(stat.latencies_ms) if stat.latencies_ms else 0.0
         return {
             "model": key,
@@ -159,6 +172,7 @@ class ProviderOrchestrator:
             "failures": stat.failures,
             "median_latency_ms": round(med, 2),
             "total_cost_usd": round(stat.total_cost_usd, 6),
+            "savings_vs_reasoning_usd": round(stat.savings_vs_reasoning_usd, 6),
         }
 
     @staticmethod
@@ -276,26 +290,49 @@ class ProviderOrchestrator:
         preferred_provider: str = "",
         max_tokens: int = 1024,
         dry_run: bool = False,
+        max_cost_per_1m_out: Optional[float] = None,
+        auto_escalate: bool = False,
     ) -> Dict[str, Any]:
-        """Execute a prompt against configured providers with automatic retry & ordered fallback."""
+        """Execute a prompt against configured providers with optional cost cap and cascade escalation to reasoning."""
         plan = self.select_chain(
             task_complexity=task_complexity,
             privacy_mode=privacy_mode,
             preferred_provider=preferred_provider,
             requires_tools=False,
             requires_structured=False,
+            max_cost_per_1m_out=max_cost_per_1m_out,
         )
         candidates = [c for c in ([plan.get("primary")] + list(plan.get("fallbacks", []))) if c]
+        if auto_escalate and task_complexity in ("fast", "balanced"):
+            seen = {(c["provider"], c["model"]) for c in candidates}
+            esc_plan = self.select_chain(
+                task_complexity="reasoning",
+                privacy_mode=privacy_mode,
+                preferred_provider=preferred_provider,
+                requires_tools=False,
+                requires_structured=False,
+            )
+            for ec in [esc_plan.get("primary")] + list(esc_plan.get("fallbacks", [])):
+                if ec and (ec["provider"], ec["model"]) not in seen:
+                    ec_copy = dict(ec)
+                    ec_copy["_escalated"] = True
+                    candidates.append(ec_copy)
+                    seen.add((ec["provider"], ec["model"]))
         if dry_run:
-            return {"status": "dry_run", "candidates": candidates, "policy": plan["policy"]}
+            return {"status": "dry_run", "candidates": candidates, "policy": plan["policy"], "auto_escalate": auto_escalate}
 
+        avail = self.available_providers()
         attempts: List[Dict[str, Any]] = []
         failed_auth_providers: set[str] = set()
         for cand in candidates:
             provider = cand["provider"]
             model = cand["model"]
+            is_escalated = bool(cand.get("_escalated", False))
             if provider in failed_auth_providers:
                 attempts.append({"provider": provider, "model": model, "status": "skipped_auth_failed"})
+                continue
+            if provider == "ollama" and privacy_mode != "local_only" and not avail.get("ollama", False):
+                attempts.append({"provider": provider, "model": model, "status": "skipped_no_credentials"})
                 continue
             req_spec = self._build_provider_request(provider, model, prompt, system, max_tokens=max_tokens)
             if req_spec is None:
@@ -320,6 +357,11 @@ class ProviderOrchestrator:
                     if 200 <= status_code < 300:
                         parsed = json.loads(body)
                         extracted = self._extract_provider_text(provider, parsed)
+                        text_out = (extracted.get("text") or "").strip()
+                        if auto_escalate and not text_out:
+                            self.record_invocation(provider, model, latency_ms=elapsed_ms, success=False)
+                            attempts.append({"provider": provider, "model": model, "status": "empty_response_escalate", "latency_ms": round(elapsed_ms, 2)})
+                            break
                         tel = self.record_invocation(
                             provider,
                             model,
@@ -333,6 +375,7 @@ class ProviderOrchestrator:
                             "status": "ok",
                             "provider": provider,
                             "model": model,
+                            "escalated": is_escalated,
                             "content": extracted["text"],
                             "telemetry": tel,
                             "attempts": attempts,

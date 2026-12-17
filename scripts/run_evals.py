@@ -55,6 +55,10 @@ def run_evals(eval_file: Path) -> tuple[int, int, list[dict]]:
                         if ftool in tools:
                             ok = False
                             detail = f"Forbidden tool '{ftool}' appeared in {tools}"
+                    exp_tier = task.get("expect_tier")
+                    if exp_tier and out.get("recommended_model_tier") != exp_tier:
+                        ok = False
+                        detail = f"Expected tier '{exp_tier}', got '{out.get('recommended_model_tier')}'"
 
             elif ttype == "sast":
                 with tempfile.TemporaryDirectory(dir=priv_root) as td:
