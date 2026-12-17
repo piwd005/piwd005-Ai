@@ -96,6 +96,18 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
                 k in task_low for k in ("cost", "token", "budget", "cheap", "tier", "model", "escalat", "quota", "fast model", "low model")
             ):
                 score += 6
+            if name_low == "query-clarity-and-design" and any(
+                k in task_low for k in ("clarif", "ambigu", "requirement", "scope", "brainstorm", "understand", "design lock", "spec")
+            ):
+                score += 5
+            if name_low == "test-driven-implementation" and any(
+                k in task_low for k in ("tdd", "test-first", "unit test", "red green", "implement", "feature", "endpoint", "validator")
+            ):
+                score += 4
+            if name_low == "verification-and-two-stage-review" and any(
+                k in task_low for k in ("review", "verify", "quality", "diff", "pre-mortem", "pr ", "audit")
+            ):
+                score += 5
             if score > 0:
                 scored.append((score, entry, desc[:140]))
 
@@ -158,6 +170,8 @@ def route_task(task: str, target_path: str = ".", limit: int = 5) -> str:
 
     if any(k in task_low for k in ("debug", "bug", "error", "traceback", "fail", "crash", "regression")):
         recommended_subagent = "root-cause-debugger"
+    elif any(k in task_low for k in ("review", "code review", "pr review", "two-stage", "spec compliance")):
+        recommended_subagent = "spec-and-code-reviewer"
     elif complexity == "reasoning":
         recommended_subagent = "principal-thinker-planner"
     elif is_odoo:

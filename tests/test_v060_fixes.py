@@ -436,6 +436,30 @@ class V060LegendaryTests(unittest.TestCase):
             self.assertTrue(comp_q["compact"])
             self.assertLessEqual(len(comp_q["prompt"]), len(full_q["prompt"]))
 
+    def test_query_clarity_tdd_and_two_stage_review(self):
+        for rel in (
+            "skills/query-clarity-and-design/SKILL.md",
+            "skills/test-driven-implementation/SKILL.md",
+            "skills/verification-and-two-stage-review/SKILL.md",
+            "plugins/super-dev/agents/spec-and-code-reviewer.md",
+        ):
+            self.assertTrue((REPO_ROOT / rel).is_file(), f"Missing {rel}")
+        self.assertIn("Law 29", (REPO_ROOT / "docs" / "PRINCIPAL_ENGINEERING_LAWS.md").read_text(encoding="utf-8"))
+        self.assertLessEqual((REPO_ROOT / "AGENTS.md").stat().st_size, 22000)
+        self.assertLessEqual((REPO_ROOT / "GEMINI.md").stat().st_size, 22000)
+
+        with tempfile.TemporaryDirectory(dir=TEST_WORK_ROOT) as td:
+            (Path(td) / "pyproject.toml").write_text("dependencies = ['fastapi']\n", encoding="utf-8")
+            clarity_r = json.loads(router.route_task("clarify ambiguous requirements and brainstorm scope", td))
+            self.assertIn("query-clarity-and-design", [s["skill"] for s in clarity_r["recommended_skills"]])
+
+            tdd_r = json.loads(router.route_task("implement endpoint with test-first tdd unit test", td))
+            self.assertIn("test-driven-implementation", [s["skill"] for s in tdd_r["recommended_skills"]])
+
+            rev_r = json.loads(router.route_task("run two-stage code review and verify diff quality", td))
+            self.assertIn("verification-and-two-stage-review", [s["skill"] for s in rev_r["recommended_skills"]])
+            self.assertEqual(rev_r["cost_strategy"]["recommended_subagent"], "spec-and-code-reviewer")
+
 
 if __name__ == "__main__":
     unittest.main()

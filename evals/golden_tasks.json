@@ -182,5 +182,21 @@
     "stack_files": ["pyproject.toml"],
     "expect_any_skill": ["hypothesis-root-cause-debugging", "cost-aware-model-tiering"],
     "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-query-clarity-design",
+    "type": "route",
+    "task": "clarify ambiguous requirements and brainstorm scope before coding",
+    "stack_files": ["pyproject.toml"],
+    "expect_any_skill": ["query-clarity-and-design"],
+    "forbid_skill_prefix": "odoo"
+  },
+  {
+    "id": "route-tdd-two-stage-review",
+    "type": "route",
+    "task": "run two-stage code review and verify diff quality against spec",
+    "stack_files": ["pyproject.toml"],
+    "expect_any_skill": ["verification-and-two-stage-review"],
+    "forbid_skill_prefix": "odoo"
   }
 ]

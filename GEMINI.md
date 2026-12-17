@@ -27,8 +27,10 @@ When instructions conflict, prioritize:
 
 Always execute: `UNDERSTAND -> SEARCH -> TRACE -> PLAN -> IMPLEMENT -> VERIFY -> REVIEW`.
 
+- **Understand Query Before Coding (`query-clarity-and-design`)**: Check files + `memory_project_brief` first; restate Goal, Scope, Non-Goals, Constraints, and Proof Command; ask targeted questions ONLY on genuine ambiguity rather than filling hidden requirements by guessing.
 - **Think Before Code (`first-principles-planner`)**: Before multi-file edits, write a compact micro-spec (`files + symbols`, `invariants`, `edge cases`, `verification command`) or delegate planning (`principal-thinker-planner`) and execute cleanly on `fast`/`balanced` (`cost-aware-implementer`).
-- **3-Strike Root-Cause Rule (`hypothesis-root-cause-debugging`)**: Test one falsifiable hypothesis at the shared root cause; after 2 failed attempts on the same bug, STOP guessing, inspect `super_diff_risk`, and escalate.
+- **Test-First & 3-Strike Root-Cause (`test-driven-implementation`, `hypothesis-root-cause-debugging`)**: Write/watch a failing test first for non-trivial changes before writing production code; when debugging, test one falsifiable hypothesis at the shared root cause and after 2 failed attempts STOP guessing, inspect `super_diff_risk`, and escalate.
+- **Pre-Mortem & Two-Stage Review (`verification-and-two-stage-review`)**: Verify edge cases, Spec Compliance (0 dropped items), and Code Quality/Security (`spec-and-code-reviewer`), then re-run fresh tests after your last edit before reporting done.
 - **Preserve Existing User Changes**: Never revert or "clean up" unrelated uncommitted edits.
 - **Minimal Change Policy**: `Small targeted change -> Existing architecture -> Existing utilities -> Stdlib/Platform native -> New code only when needed`.
 

@@ -165,6 +165,11 @@ Never declare completion solely on zero tracebacks/WSOD. Verify across desktop (
 - **Planner-Worker Split (`first-principles-planner` / `principal-thinker-planner`)**: Compress architectural thinking into a crisp `<10`-line Micro-Spec (`files + symbols`, `invariants`, `edge cases`, `exact verification command`) so `fast`/`balanced` executors (`cost-aware-implementer`) deliver flagship accuracy at a fraction of the cost.
 - **3-Strike Root-Cause Gate (`hypothesis-root-cause-debugging` / `root-cause-debugger`)**: Never symptom-patch blindly. Test one falsifiable hypothesis at a time; after 2 failed attempts on the same issue, halt edits, run `super_diff_risk`, and escalate to `reasoning` tier (`super_model_route --auto-escalate`).
 
+### Law 29 — Query Intent Lock, Test-First Verification & Isolated Two-Stage Review
+- **No Silent Assumption Filling (`query-clarity-and-design`)**: Parse Objective, Scope, Non-Goals, Constraints, and Proof Signal from every prompt; inspect codebase + `memory_project_brief` first and ask 2–3 focused questions ONLY when business rules or architecture remain genuinely ambiguous.
+- **Red -> Green -> Refactor (`test-driven-implementation`)**: Watch the targeted test or failure assertion fail first (`RED`) before implementing minimal production code (`GREEN`), then refactor while green.
+- **Adversarial Pre-Mortem & Two-Stage Review (`verification-and-two-stage-review` / `spec-and-code-reviewer`)**: Run a fresh isolated review verifying (Stage 1) 100% Spec Compliance and (Stage 2) Security, N+1, null/concurrency guards, then execute the final verification command *after* the last edit.
+
 ---
 
 ## 3. 4-Stage Pre-Upgrade Safety Gate (Odoo Detail)
